@@ -37,6 +37,7 @@ interface NormalizedTrade {
   grossValueUSD: number;
   feeUSD: number;
   feeAsset?: string;
+  fxRate?: number;
   source: string;
   notes?: string;
 }
@@ -135,16 +136,24 @@ async function binanceFetch(
   throw new Error("Binance: all hosts unreachable");
 }
 
-async function fetchBinance(key: string, secret: string): Promise<NormalizedBalance[]> {
+async function binanceSignedGet(
+  key: string,
+  secret: string,
+  path: string,
+  extraQuery = "",
+): Promise<Response> {
   const ts = Date.now();
-  const query = `timestamp=${ts}&recvWindow=10000`;
-  const sig = toHex(await hmac("SHA-256", secret, query));
-  // data-api.binance.vision has no signed endpoints; skip it here.
-  const res = await binanceFetch(
-    `/api/v3/account?${query}&signature=${sig}`,
+  const baseQuery = extraQuery ? `${extraQuery}&timestamp=${ts}&recvWindow=15000` : `timestamp=${ts}&recvWindow=15000`;
+  const sig = toHex(await hmac("SHA-256", secret, baseQuery));
+  return await binanceFetch(
+    `${path}?${baseQuery}&signature=${sig}`,
     { headers: { "X-MBX-APIKEY": key } },
     BINANCE_HOSTS.filter((h) => !h.includes("binance.vision")),
   );
+}
+
+async function fetchBinance(key: string, secret: string): Promise<NormalizedBalance[]> {
+  const res = await binanceSignedGet(key, secret, "/api/v3/account");
   if (!res.ok) {
     const body = await res.text();
     if (res.status === 451 || res.status === 403) {
@@ -155,70 +164,325 @@ async function fetchBinance(key: string, secret: string): Promise<NormalizedBala
     throw new Error(`Binance: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return (data.balances ?? [])
-    .map((b: { asset: string; free: string; locked: string }) => ({
-      ticker: b.asset.toUpperCase(),
-      quantity: parseFloat(b.free) + parseFloat(b.locked),
-    }))
-    .filter((b: NormalizedBalance) => b.quantity > 0);
+  const byTicker = new Map<string, number>();
+
+  for (const b of (data.balances ?? []) as Array<{ asset: string; free: string; locked: string }>) {
+    const rawAsset = (b.asset || "").toUpperCase();
+    // Strip Simple Earn LD* prefix if present on spot account balances
+    const ticker = rawAsset.startsWith("LD") && rawAsset.length > 3 ? rawAsset.slice(2) : rawAsset;
+    const qty = (parseFloat(b.free) || 0) + (parseFloat(b.locked) || 0);
+    if (qty > 0 && ticker) {
+      byTicker.set(ticker, (byTicker.get(ticker) ?? 0) + qty);
+    }
+  }
+
+  // Also check Simple Earn Flexible & Locked positions so staked/earn assets are counted
+  try {
+    const flexRes = await binanceSignedGet(key, secret, "/sapi/v1/simple-earn/flexible/position", "size=100");
+    if (flexRes.ok) {
+      const flexData = await flexRes.json();
+      for (const row of (flexData?.rows ?? []) as Array<{ asset?: string; totalAmount?: string }>) {
+        const ticker = String(row.asset || "").toUpperCase();
+        const qty = parseFloat(row.totalAmount || "0") || 0;
+        if (ticker && qty > 0) {
+          // Only add if LD-token wasn't already reflected in Spot
+          const spotHasLD = (data.balances ?? []).some(
+            (b: { asset: string; free: string; locked: string }) =>
+              b.asset?.toUpperCase() === `LD${ticker}` && ((parseFloat(b.free) || 0) + (parseFloat(b.locked) || 0)) > 0,
+          );
+          if (!spotHasLD) {
+            byTicker.set(ticker, (byTicker.get(ticker) ?? 0) + qty);
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("[binance] Simple Earn flexible query notice:", e instanceof Error ? e.message : String(e));
+  }
+
+  try {
+    const lockedRes = await binanceSignedGet(key, secret, "/sapi/v1/simple-earn/locked/position", "size=100");
+    if (lockedRes.ok) {
+      const lockedData = await lockedRes.json();
+      for (const row of (lockedData?.rows ?? []) as Array<{ asset?: string; amount?: string }>) {
+        const ticker = String(row.asset || "").toUpperCase();
+        const qty = parseFloat(row.amount || "0") || 0;
+        if (ticker && qty > 0) {
+          byTicker.set(ticker, (byTicker.get(ticker) ?? 0) + qty);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("[binance] Simple Earn locked query notice:", e instanceof Error ? e.message : String(e));
+  }
+
+  return Array.from(byTicker.entries())
+    .map(([ticker, quantity]) => ({ ticker, quantity }))
+    .filter((b) => b.quantity > 0);
+}
+
+const BINANCE_STABLES_USD = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP", "USD"]);
+
+function convertQuoteAmountToUSD(
+  quoteAsset: string,
+  quoteAmount: number,
+  usdBrlRate: number,
+  prices: Map<string, number>,
+): number {
+  const q = quoteAsset.toUpperCase();
+  if (BINANCE_STABLES_USD.has(q)) return quoteAmount;
+  if (q === "BRL") return usdBrlRate > 0 ? quoteAmount / usdBrlRate : quoteAmount / 5.5;
+  const qUsdt = prices.get(`${q}USDT`);
+  if (qUsdt && qUsdt > 0) return quoteAmount * qUsdt;
+  const qBrl = prices.get(`${q}BRL`);
+  if (qBrl && qBrl > 0 && usdBrlRate > 0) return (quoteAmount * qBrl) / usdBrlRate;
+  return quoteAmount;
+}
+
+function splitBinanceSymbol(symbol: string): { base: string; quote: string } {
+  for (const quote of ["FDUSD", "USDT", "USDC", "BUSD", "TUSD", "BRL", "USD", "BTC", "ETH", "BNB", "EUR"]) {
+    if (symbol.endsWith(quote) && symbol.length > quote.length) {
+      return { base: symbol.slice(0, -quote.length), quote };
+    }
+  }
+  return { base: symbol, quote: "USDT" };
 }
 
 async function fetchBinanceTrades(
   key: string,
   secret: string,
-  symbols: string[] = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "BTCBRL", "ETHBRL", "USDTBRL"],
+  symbols: string[] = [
+    "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT",
+    "BTCBRL", "ETHBRL", "SOLBRL", "BNBBRL", "USDTBRL", "USDCBRL",
+    "BTCUSDC", "ETHUSDC", "SOLUSDC", "BNBUSDC",
+    "BTCFDUSD", "ETHFDUSD", "ETHBTC",
+  ],
+  usdBrlRate = 5.5,
+  prices: Map<string, number> = new Map(),
 ): Promise<NormalizedTrade[]> {
-  const trades: NormalizedTrade[] = [];
+  const tradeMap = new Map<string, NormalizedTrade>();
   const uniqueSymbols = Array.from(new Set(symbols.map((s) => s.toUpperCase())));
 
+  // 1. Spot Trades (/api/v3/myTrades) across all quote pairs
   for (const symbol of uniqueSymbols) {
     try {
-      const ts = Date.now();
-      const query = `symbol=${symbol}&timestamp=${ts}&recvWindow=10000&limit=500`;
-      const sig = toHex(await hmac("SHA-256", secret, query));
-      const res = await binanceFetch(
-        `/api/v3/myTrades?${query}&signature=${sig}`,
-        { headers: { "X-MBX-APIKEY": key } },
-        BINANCE_HOSTS.filter((h) => !h.includes("binance.vision")),
-      );
-
-      if (!res.ok) {
-        continue;
-      }
+      const res = await binanceSignedGet(key, secret, "/api/v3/myTrades", `symbol=${symbol}&limit=500`);
+      if (!res.ok) continue;
 
       const list = await res.json();
-      if (Array.isArray(list)) {
-        for (const t of list) {
-          const isBuy = t.isBuyer === true;
-          const qty = parseFloat(t.qty) || 0;
-          const price = parseFloat(t.price) || 0;
-          const quoteQty = parseFloat(t.quoteQty) || (qty * price);
-          const commission = parseFloat(t.commission) || 0;
-          const baseTicker = symbol.replace(/(USDT|BRL|USD|FDUSD|USDC)$/, "");
+      if (!Array.isArray(list)) continue;
 
-          trades.push({
-            id: `bin_trade_${t.id || t.orderId}`,
-            broker: "Binance",
-            ticker: baseTicker || symbol,
-            symbol,
-            dateTime: new Date(t.time).toISOString(),
-            orderType: isBuy ? "BUY" : "SELL",
-            quantity: qty,
-            unitPriceUSD: price,
-            grossValueUSD: quoteQty,
-            feeUSD: commission,
-            feeAsset: t.commissionAsset,
-            source: "API_BINANCE",
-            notes: `Execução automática Binance Spot ${symbol} (Ordem #${t.orderId})`,
-          });
-        }
+      const { base, quote } = splitBinanceSymbol(symbol);
+      for (const t of list) {
+        const isBuy = t.isBuyer === true;
+        const qty = parseFloat(t.qty) || 0;
+        const rawPrice = parseFloat(t.price) || 0;
+        const rawQuoteQty = parseFloat(t.quoteQty) || qty * rawPrice;
+        const rawFee = parseFloat(t.commission) || 0;
+        const feeAsset = String(t.commissionAsset || quote).toUpperCase();
+
+        const grossUSD = convertQuoteAmountToUSD(quote, rawQuoteQty, usdBrlRate, prices);
+        const unitPriceUSD = qty > 0 ? grossUSD / qty : convertQuoteAmountToUSD(quote, rawPrice, usdBrlRate, prices);
+        const feeUSD = feeAsset === base
+          ? rawFee * unitPriceUSD
+          : convertQuoteAmountToUSD(feeAsset, rawFee, usdBrlRate, prices);
+
+        const id = `bin_trade_${t.id || t.orderId}`;
+        tradeMap.set(id, {
+          id,
+          broker: "Binance",
+          ticker: base,
+          symbol,
+          dateTime: new Date(t.time).toISOString(),
+          orderType: isBuy ? "BUY" : "SELL",
+          quantity: qty,
+          unitPriceUSD: Number(unitPriceUSD.toFixed(6)),
+          grossValueUSD: Number(grossUSD.toFixed(2)),
+          feeUSD: Number(feeUSD.toFixed(4)),
+          feeAsset,
+          fxRate: usdBrlRate,
+          source: "API_BINANCE",
+          notes: `Binance Spot ${symbol} (Ordem #${t.orderId})`,
+        });
       }
     } catch (e) {
-      console.warn(`[binance] Error fetching trades for ${symbol}:`, e instanceof Error ? e.message : String(e));
+      console.warn(`[binance] Error fetching spot trades for ${symbol}:`, e instanceof Error ? e.message : String(e));
     }
   }
 
-  return trades.sort((a, b) => b.dateTime.localeCompare(a.dateTime));
+  // 2. Binance Convert History (/sapi/v1/convert/tradeFlow) - last 90 days in 30-day windows
+  try {
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (let windowIdx = 0; windowIdx < 3; windowIdx++) {
+      const endTime = nowMs - windowIdx * 29 * dayMs;
+      const startTime = endTime - 29 * dayMs;
+      const convRes = await binanceSignedGet(
+        key,
+        secret,
+        "/sapi/v1/convert/tradeFlow",
+        `startTime=${startTime}&endTime=${endTime}&limit=100`,
+      );
+      if (!convRes.ok) continue;
+      const convData = await convRes.json();
+      const list = Array.isArray(convData?.list) ? convData.list : [];
+      for (const c of list) {
+        if (c.orderStatus && String(c.orderStatus).toUpperCase() !== "SUCCESS") continue;
+        const fromAsset = String(c.fromAsset || "").toUpperCase();
+        const toAsset = String(c.toAsset || "").toUpperCase();
+        const fromAmount = parseFloat(c.fromAmount) || 0;
+        const toAmount = parseFloat(c.toAmount) || 0;
+        const dateTime = new Date(c.createTime || nowMs).toISOString();
+        const orderId = String(c.orderId || c.quoteId || `${c.createTime}_${fromAsset}_${toAsset}`);
+
+        const fromIsFiatOrStable = fromAsset === "BRL" || BINANCE_STABLES_USD.has(fromAsset);
+        const toIsFiatOrStable = toAsset === "BRL" || BINANCE_STABLES_USD.has(toAsset);
+
+        if (fromIsFiatOrStable && !toIsFiatOrStable && toAmount > 0) {
+          const grossUSD = convertQuoteAmountToUSD(fromAsset, fromAmount, usdBrlRate, prices);
+          const id = `bin_conv_${orderId}`;
+          tradeMap.set(id, {
+            id,
+            broker: "Binance",
+            ticker: toAsset,
+            symbol: `${toAsset}${fromAsset}`,
+            dateTime,
+            orderType: "BUY",
+            quantity: toAmount,
+            unitPriceUSD: Number((grossUSD / toAmount).toFixed(6)),
+            grossValueUSD: Number(grossUSD.toFixed(2)),
+            feeUSD: 0,
+            feeAsset: fromAsset,
+            fxRate: usdBrlRate,
+            source: "API_BINANCE_CONVERT",
+            notes: `Binance Convert: ${fromAmount} ${fromAsset} → ${toAmount} ${toAsset}`,
+          });
+        } else if (!fromIsFiatOrStable && toIsFiatOrStable && fromAmount > 0) {
+          const grossUSD = convertQuoteAmountToUSD(toAsset, toAmount, usdBrlRate, prices);
+          const id = `bin_conv_${orderId}`;
+          tradeMap.set(id, {
+            id,
+            broker: "Binance",
+            ticker: fromAsset,
+            symbol: `${fromAsset}${toAsset}`,
+            dateTime,
+            orderType: "SELL",
+            quantity: fromAmount,
+            unitPriceUSD: Number((grossUSD / fromAmount).toFixed(6)),
+            grossValueUSD: Number(grossUSD.toFixed(2)),
+            feeUSD: 0,
+            feeAsset: toAsset,
+            fxRate: usdBrlRate,
+            source: "API_BINANCE_CONVERT",
+            notes: `Binance Convert: ${fromAmount} ${fromAsset} → ${toAmount} ${toAsset}`,
+          });
+        } else if (fromAmount > 0 && toAmount > 0) {
+          const grossUSD = convertQuoteAmountToUSD(fromAsset, fromAmount, usdBrlRate, prices);
+          const buyId = `bin_conv_${orderId}_buy`;
+          tradeMap.set(buyId, {
+            id: buyId,
+            broker: "Binance",
+            ticker: toAsset,
+            symbol: `${toAsset}${fromAsset}`,
+            dateTime,
+            orderType: "BUY",
+            quantity: toAmount,
+            unitPriceUSD: Number((grossUSD / toAmount).toFixed(6)),
+            grossValueUSD: Number(grossUSD.toFixed(2)),
+            feeUSD: 0,
+            feeAsset: fromAsset,
+            fxRate: usdBrlRate,
+            source: "API_BINANCE_CONVERT",
+            notes: `Binance Convert Swap (${fromAmount} ${fromAsset} → ${toAmount} ${toAsset})`,
+          });
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("[binance] Convert tradeFlow notice:", e instanceof Error ? e.message : String(e));
+  }
+
+  // 3. Binance Fiat Direct Buy Crypto (PIX / Card: /sapi/v1/fiat/payments)
+  try {
+    const payRes = await binanceSignedGet(key, secret, "/sapi/v1/fiat/payments", "transactionType=0&rows=100");
+    if (payRes.ok) {
+      const payData = await payRes.json();
+      const rows = Array.isArray(payData?.data) ? payData.data : [];
+      for (const p of rows) {
+        if (String(p.status || "").toLowerCase() !== "completed") continue;
+        const cryptoCurrency = String(p.cryptoCurrency || "").toUpperCase();
+        const fiatCurrency = String(p.fiatCurrency || "BRL").toUpperCase();
+        const obtainQty = parseFloat(p.obtainAmount) || 0;
+        const sourceAmount = parseFloat(p.sourceAmount) || 0;
+        const totalFee = parseFloat(p.totalFee) || 0;
+        if (!cryptoCurrency || obtainQty <= 0) continue;
+
+        const grossUSD = convertQuoteAmountToUSD(fiatCurrency, sourceAmount, usdBrlRate, prices);
+        const feeUSD = convertQuoteAmountToUSD(fiatCurrency, totalFee, usdBrlRate, prices);
+        const id = `bin_fiatpay_${p.orderNo || p.createTime}`;
+        tradeMap.set(id, {
+          id,
+          broker: "Binance",
+          ticker: cryptoCurrency,
+          symbol: `${cryptoCurrency}${fiatCurrency}`,
+          dateTime: new Date(p.createTime || Date.now()).toISOString(),
+          orderType: "BUY",
+          quantity: obtainQty,
+          unitPriceUSD: Number((grossUSD / obtainQty).toFixed(6)),
+          grossValueUSD: Number(grossUSD.toFixed(2)),
+          feeUSD: Number(feeUSD.toFixed(4)),
+          feeAsset: fiatCurrency,
+          fxRate: usdBrlRate,
+          source: "API_BINANCE_FIAT",
+          notes: `Binance Compra Direta (${p.paymentMethod || fiatCurrency}): ${sourceAmount} ${fiatCurrency} → ${obtainQty} ${cryptoCurrency}`,
+        });
+      }
+    }
+  } catch (e) {
+    console.warn("[binance] Fiat payments notice:", e instanceof Error ? e.message : String(e));
+  }
+
+  // 4. Binance Auto-Invest History (/sapi/v1/lending/auto-invest/history/list)
+  try {
+    const aiRes = await binanceSignedGet(key, secret, "/sapi/v1/lending/auto-invest/history/list", "size=100");
+    if (aiRes.ok) {
+      const aiData = await aiRes.json();
+      const list = Array.isArray(aiData?.list) ? aiData.list : [];
+      for (const item of list) {
+        if (String(item.transactionStatus || "").toUpperCase() !== "SUCCESS") continue;
+        const targetAsset = String(item.targetAsset || "").toUpperCase();
+        const sourceAsset = String(item.sourceAsset || "USDT").toUpperCase();
+        const targetQty = parseFloat(item.targetAssetAmount) || 0;
+        const sourceAmt = parseFloat(item.sourceAssetAmount) || 0;
+        const feeAmt = parseFloat(item.transactionFee) || 0;
+        if (!targetAsset || targetQty <= 0) continue;
+
+        const grossUSD = convertQuoteAmountToUSD(sourceAsset, sourceAmt, usdBrlRate, prices);
+        const feeUSD = convertQuoteAmountToUSD(String(item.transactionFeeUnit || sourceAsset), feeAmt, usdBrlRate, prices);
+        const id = `bin_autoinv_${item.id}`;
+        tradeMap.set(id, {
+          id,
+          broker: "Binance",
+          ticker: targetAsset,
+          symbol: `${targetAsset}${sourceAsset}`,
+          dateTime: new Date(item.transactionDateTime || Date.now()).toISOString(),
+          orderType: "BUY",
+          quantity: targetQty,
+          unitPriceUSD: Number((grossUSD / targetQty).toFixed(6)),
+          grossValueUSD: Number(grossUSD.toFixed(2)),
+          feeUSD: Number(feeUSD.toFixed(4)),
+          feeAsset: String(item.transactionFeeUnit || sourceAsset),
+          fxRate: usdBrlRate,
+          source: "API_BINANCE_AUTOINVEST",
+          notes: `Binance Auto-Invest: ${sourceAmt} ${sourceAsset} → ${targetQty} ${targetAsset}`,
+        });
+      }
+    }
+  } catch (e) {
+    console.warn("[binance] Auto-Invest notice:", e instanceof Error ? e.message : String(e));
+  }
+
+  return Array.from(tradeMap.values()).sort((a, b) => b.dateTime.localeCompare(a.dateTime));
 }
 
 
@@ -1507,12 +1771,35 @@ async function syncConnection(connectionId: string, expectedTotal?: number) {
         balances = await fetchBinance(cred.api_key, cred.api_secret);
         const symbolsToFetch = balances
           .map((b) => b.ticker)
-          .filter((t) => !["USDT", "BRL", "USD", "USDC"].includes(t))
-          .flatMap((t) => [`${t}USDT`, `${t}BRL`]);
-        symbolsToFetch.push("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "BTCBRL", "ETHBRL", "USDTBRL");
+          .filter((t) => !["USDT", "BRL", "USD", "USDC", "FDUSD"].includes(t))
+          .flatMap((t) => [`${t}USDT`, `${t}BRL`, `${t}USDC`, `${t}FDUSD`]);
+        symbolsToFetch.push(
+          "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT",
+          "BTCBRL", "ETHBRL", "SOLBRL", "BNBBRL", "USDTBRL", "USDCBRL",
+          "BTCUSDC", "ETHUSDC", "SOLUSDC", "BNBUSDC",
+          "BTCFDUSD", "ETHFDUSD", "ETHBTC",
+        );
         try {
-          trades = await fetchBinanceTrades(cred.api_key, cred.api_secret, symbolsToFetch);
-          console.log(`[sync] Binance fetched ${trades.length} executed trades`);
+          const binPrices = await getBinancePrices();
+          let usdBrlForTrades = binPrices.get("USDTBRL") || 0;
+          try {
+            const fxRes = await fetch("https://economia.awesomeapi.com.br/json/last/USD-BRL");
+            if (fxRes.ok) {
+              const fxData = await fxRes.json();
+              const val = Number(fxData?.USDBRL?.bid || fxData?.USDBRL?.ask);
+              if (Number.isFinite(val) && val > 0) usdBrlForTrades = val;
+            }
+          } catch {
+            // fallback to Binance USDTBRL
+          }
+          trades = await fetchBinanceTrades(
+            cred.api_key,
+            cred.api_secret,
+            symbolsToFetch,
+            usdBrlForTrades || 5.5,
+            binPrices,
+          );
+          console.log(`[sync] Binance fetched ${trades.length} executed trades (Spot + Convert + Fiat + Auto-Invest)`);
         } catch (tradeErr) {
           console.warn("[sync] Binance trades fetch error:", tradeErr);
         }
@@ -1805,6 +2092,7 @@ async function handle(body: Action) {
 
       return {
         success: true,
+        tradesSupported: true,
         count: allTrades.length,
         trades: allTrades.sort((a, b) => b.dateTime.localeCompare(a.dateTime)),
       };

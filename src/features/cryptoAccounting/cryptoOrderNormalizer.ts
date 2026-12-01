@@ -53,64 +53,138 @@ export function normalizeTicker(sym?: string): string {
   return s;
 }
 
+function parseNumericWithUnit(raw?: string): { num: number; unit: string } {
+  if (!raw) return { num: 0, unit: "" };
+  const cleaned = raw.trim().replace(/^"|"$/g, "");
+  // Handle numbers with trailing unit like "0.00322677BTC" or "412.14 USDT" or "1.234,56"
+  const match = cleaned.match(/^(-?[\d.,]+)\s*([A-Za-z]*)$/);
+  if (!match) {
+    const n = parseFloat(cleaned.replace(",", "."));
+    return { num: Number.isFinite(n) ? n : 0, unit: "" };
+  }
+  let numStr = match[1];
+  // If both . and , exist (e.g. 1.234,56), treat . as thousand sep and , as decimal
+  if (numStr.includes(",") && numStr.includes(".")) {
+    if (numStr.lastIndexOf(",") > numStr.lastIndexOf(".")) {
+      numStr = numStr.replace(/\./g, "").replace(",", ".");
+    } else {
+      numStr = numStr.replace(/,/g, "");
+    }
+  } else if (numStr.includes(",")) {
+    numStr = numStr.replace(",", ".");
+  }
+  const num = parseFloat(numStr);
+  return { num: Number.isFinite(num) ? num : 0, unit: (match[2] || "").toUpperCase() };
+}
+
 export function parseCSVText(csvText: string, defaultBroker = "Binance"): CryptoTrade[] {
   const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length <= 1) return [];
 
-  const header = lines[0].toLowerCase().split(/[,;\t]/);
+  const delimiter = lines[0].includes(";") && !lines[0].includes(",") ? ";" : lines[0].includes("\t") ? "\t" : ",";
+  const header = lines[0].toLowerCase().split(delimiter).map((h) => h.trim().replace(/^"|"$/g, ""));
   const findColIndex = (...keywords: string[]): number => {
     return header.findIndex((h) => keywords.some((kw) => h.includes(kw)));
   };
 
   const dateIdx = findColIndex("date", "data", "time", "horario");
-  const assetIdx = findColIndex("asset", "ativo", "symbol", "pair", "moeda", "coin");
+  const assetIdx = findColIndex("asset", "ativo", "symbol", "pair", "market", "moeda", "coin");
   const sideIdx = findColIndex("side", "operacao", "tipo", "type", "buy/sell");
-  const qtyIdx = findColIndex("quantity", "qtd", "quantidade", "amount", "executado");
+  const qtyIdx = findColIndex("executed", "quantity", "qtd", "quantidade");
   const priceIdx = findColIndex("price", "preco", "cotacao", "rate");
   const feeIdx = findColIndex("fee", "taxa", "comissao");
-  const totalIdx = findColIndex("total", "valor", "gross", "bruto", "net");
+  const feeCoinIdx = findColIndex("fee coin", "moeda taxa", "fee asset");
+  const totalIdx = findColIndex("amount", "total", "valor", "gross", "bruto", "net");
+  const sellColIdx = findColIndex("sell", "vendido", "from");
+  const buyColIdx = findColIndex("buy", "comprado", "to");
 
   const trades: CryptoTrade[] = [];
+  const brokerMeta = getBrokerRegime(defaultBroker);
 
   for (let i = 1; i < lines.length; i++) {
-    const row = lines[i].split(/[,;\t]/).map((c) => c.trim().replace(/^"|"$/g, ""));
+    const row = lines[i].split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ""));
     if (row.length < 2) continue;
 
     const rawDate = dateIdx >= 0 ? row[dateIdx] : new Date().toISOString();
+    const isoDate = new Date(rawDate).toString() !== "Invalid Date" ? new Date(rawDate).toISOString() : new Date().toISOString();
+
+    // Handle Binance Convert CSV format (Sell / Buy columns)
+    if (sellColIdx >= 0 && buyColIdx >= 0 && qtyIdx < 0) {
+      const sellParsed = parseNumericWithUnit(row[sellColIdx]);
+      const buyParsed = parseNumericWithUnit(row[buyColIdx]);
+      const stables = new Set(["USDT", "USDC", "FDUSD", "BUSD", "USD", "BRL"]);
+      if (buyParsed.num > 0 && sellParsed.num > 0) {
+        const buyIsCrypto = buyParsed.unit && !stables.has(buyParsed.unit);
+        const asset = buyIsCrypto ? buyParsed.unit : (sellParsed.unit || normalizeTicker(assetIdx >= 0 ? row[assetIdx] : "BTC"));
+        const side: OrderSide = buyIsCrypto ? "BUY" : "SELL";
+        const qty = buyIsCrypto ? buyParsed.num : sellParsed.num;
+        const grossRaw = buyIsCrypto ? sellParsed.num : buyParsed.num;
+        const quoteUnit = buyIsCrypto ? sellParsed.unit : buyParsed.unit;
+        const grossValue = quoteUnit === "BRL" ? grossRaw / 5.5 : grossRaw;
+        const price = qty > 0 ? grossValue / qty : 0;
+
+        trades.push({
+          id: `csv_conv_${isoDate}_${asset}_${qty}`,
+          broker: defaultBroker,
+          dateTime: isoDate,
+          asset,
+          quantity: qty,
+          side,
+          price,
+          grossValue,
+          fee: 0,
+          feeAsset: quoteUnit || "USD",
+          netValue: grossValue,
+          quoteCurrency: "USD",
+          transactionType: "CONVERSION",
+          country: brokerMeta.country,
+          source: "CSV",
+          notes: `Importado CSV Convert ${defaultBroker}: ${sellParsed.num} ${sellParsed.unit} → ${buyParsed.num} ${buyParsed.unit}`,
+        });
+      }
+      continue;
+    }
+
     const rawAsset = assetIdx >= 0 ? row[assetIdx] : "BTC";
     const rawSide = sideIdx >= 0 ? row[sideIdx]?.toUpperCase() : "BUY";
-    const rawQty = qtyIdx >= 0 ? parseFloat(row[qtyIdx].replace(",", ".")) : 0;
-    const rawPrice = priceIdx >= 0 ? parseFloat(row[priceIdx].replace(",", ".")) : 0;
-    const rawFee = feeIdx >= 0 ? parseFloat(row[feeIdx].replace(",", ".")) : 0;
-    const rawTotal = totalIdx >= 0 ? parseFloat(row[totalIdx].replace(",", ".")) : rawQty * rawPrice;
+    const qtyParsed = qtyIdx >= 0 ? parseNumericWithUnit(row[qtyIdx]) : { num: 0, unit: "" };
+    const priceParsed = priceIdx >= 0 ? parseNumericWithUnit(row[priceIdx]) : { num: 0, unit: "" };
+    const feeParsed = feeIdx >= 0 ? parseNumericWithUnit(row[feeIdx]) : { num: 0, unit: "" };
+    const totalParsed = totalIdx >= 0 ? parseNumericWithUnit(row[totalIdx]) : { num: qtyParsed.num * priceParsed.num, unit: "" };
 
-    if (Number.isNaN(rawQty) || rawQty <= 0) continue;
+    if (Number.isNaN(qtyParsed.num) || qtyParsed.num <= 0) continue;
 
     const side: OrderSide = rawSide.includes("SELL") || rawSide.includes("VENDA") ? "SELL" : "BUY";
-    const asset = normalizeTicker(rawAsset);
-    const price = !Number.isNaN(rawPrice) && rawPrice > 0 ? rawPrice : rawTotal / rawQty;
-    const grossValue = !Number.isNaN(rawTotal) && rawTotal > 0 ? rawTotal : rawQty * price;
-    const fee = !Number.isNaN(rawFee) ? rawFee : 0;
+    const asset = qtyParsed.unit || normalizeTicker(rawAsset);
+    const quoteHint = totalParsed.unit || (rawAsset.toUpperCase().endsWith("BRL") ? "BRL" : "USD");
+
+    const rawPrice = priceParsed.num > 0 ? priceParsed.num : (qtyParsed.num > 0 ? totalParsed.num / qtyParsed.num : 0);
+    const rawTotal = totalParsed.num > 0 ? totalParsed.num : qtyParsed.num * rawPrice;
+
+    const fxDivisor = quoteHint === "BRL" ? 5.5 : 1;
+    const price = rawPrice / fxDivisor;
+    const grossValue = rawTotal / fxDivisor;
+    const fee = feeParsed.num / (feeParsed.unit === "BRL" ? 5.5 : 1);
+    const feeAsset = (feeCoinIdx >= 0 ? row[feeCoinIdx] : feeParsed.unit) || "USD";
     const netValue = side === "BUY" ? grossValue + fee : grossValue - fee;
 
-    const brokerMeta = getBrokerRegime(defaultBroker);
-
     trades.push({
-      id: `trade_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 5)}`,
+      id: `csv_${isoDate}_${asset}_${side}_${qtyParsed.num}`,
       broker: defaultBroker,
-      dateTime: new Date(rawDate).toString() !== "Invalid Date" ? new Date(rawDate).toISOString() : new Date().toISOString(),
+      dateTime: isoDate,
       asset,
-      quantity: rawQty,
+      quantity: qtyParsed.num,
       side,
       price,
       grossValue,
       fee,
-      feeAsset: "USD",
+      feeAsset: feeAsset.toUpperCase(),
       netValue,
       quoteCurrency: "USD",
       transactionType: "SPOT",
       country: brokerMeta.country,
       source: "CSV",
+      notes: `Importado CSV ${defaultBroker} (${rawAsset})`,
     });
   }
 

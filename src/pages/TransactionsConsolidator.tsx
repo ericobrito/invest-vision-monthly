@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ExchangeOrdersSyncService } from "@/services/ExchangeOrdersSyncService";
+import { ExchangeOrdersSyncService, type CustodyDiscrepancy } from "@/services/ExchangeOrdersSyncService";
+import { CustodyReconciliationBanner } from "@/components/CustodyReconciliationBanner";
 import { useSnapshots } from "@/hooks/useSnapshots";
 import {
   AlertCircle,
@@ -86,6 +87,10 @@ export const TransactionsConsolidator = () => {
   const [activeTab, setActiveTab] = useState<"orders" | "assets" | "taxation" | "apis">("orders");
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [syncDiagnostics, setSyncDiagnostics] = useState<{
+    backendOutdated: boolean;
+    discrepancies: CustodyDiscrepancy[];
+  }>(() => ExchangeOrdersSyncService.getLastDiagnostics());
 
   // Selected declared asset from user's portfolio list
   const [selectedAssetId, setSelectedAssetId] = useState<string>("");
@@ -362,13 +367,21 @@ export const TransactionsConsolidator = () => {
 
     const onSynced = () => {
       setOrders(ordersConsolidatorEngine.getOrders());
+      setSyncDiagnostics(ExchangeOrdersSyncService.getLastDiagnostics());
     };
     window.addEventListener("exchange_orders_synced", onSynced);
     window.addEventListener("crypto_trades_updated", onSynced);
     window.addEventListener("consolidated_orders_updated", onSynced);
 
     // Auto-sync exchange trades in the background when opening the consolidator
-    ExchangeOrdersSyncService.syncAllTrades({ silent: true }).catch(() => null);
+    ExchangeOrdersSyncService.syncAllTrades({ silent: true })
+      .then((res) => {
+        setSyncDiagnostics({
+          backendOutdated: Boolean(res.backendOutdated),
+          discrepancies: res.discrepancies || [],
+        });
+      })
+      .catch(() => null);
 
     return () => {
       window.removeEventListener("exchange_orders_synced", onSynced);
@@ -380,10 +393,15 @@ export const TransactionsConsolidator = () => {
   const handleSyncAPIs = async () => {
     setIsSyncing(true);
     try {
-      await ExchangeOrdersSyncService.syncAllTrades();
+      const res = await ExchangeOrdersSyncService.syncAllTrades();
       CryptoOrdersBridgeService.syncBothEngines();
       ordersConsolidatorEngine.recalculateAllWeightedAverages();
       setOrders(ordersConsolidatorEngine.getOrders());
+      const discrepancies = await ExchangeOrdersSyncService.reconcileWithLiveCustody();
+      setSyncDiagnostics({
+        backendOutdated: Boolean(res.backendOutdated),
+        discrepancies,
+      });
     } catch (e) {
       console.error("[TransactionsConsolidator] Sync error:", e);
       toast.error("Erro ao sincronizar com as APIs das corretoras.");
@@ -413,10 +431,19 @@ export const TransactionsConsolidator = () => {
     }
   };
 
+  const refreshCustodyReconciliation = () => {
+    ExchangeOrdersSyncService.reconcileWithLiveCustody()
+      .then((discrepancies) => {
+        setSyncDiagnostics((prev) => ({ ...prev, discrepancies }));
+      })
+      .catch(() => null);
+  };
+
   const handleDeleteOrder = (id: string, ticker: string) => {
     if (window.confirm(`Deseja excluir a ordem de ${ticker}? O preço médio será recalculado automaticamente.`)) {
       CryptoOrdersBridgeService.deleteTradeOrOrder(id);
       setOrders(ordersConsolidatorEngine.getOrders());
+      refreshCustodyReconciliation();
       toast.success("Ordem removida e sincronizada em todos os módulos.");
     }
   };
@@ -476,6 +503,7 @@ export const TransactionsConsolidator = () => {
     setOrders(ordersConsolidatorEngine.getOrders());
     setIsAddModalOpen(false);
     setSelectedAssetId("");
+    refreshCustodyReconciliation();
     toast.success(`Ordem de ${newOrderForm.orderType === "BUY" ? "Compra" : "Venda"} de ${selectedAsset.ticker} registrada e sincronizada com a Contabilidade Cripto!`);
   };
 
@@ -1020,6 +1048,14 @@ export const TransactionsConsolidator = () => {
             </CardContent>
           </Card>
         </div>
+
+        <CustodyReconciliationBanner
+          backendOutdated={syncDiagnostics.backendOutdated}
+          discrepancies={syncDiagnostics.discrepancies}
+          isSyncing={isSyncing}
+          onSyncClick={handleSyncAPIs}
+          onNewOrderClick={() => setIsAddModalOpen(true)}
+        />
 
         {/* Main Tabs Navigation */}
         <Tabs value={activeTab} onValueChange={(val: any) => setActiveTab(val)} className="space-y-4">
@@ -1757,7 +1793,16 @@ export const TransactionsConsolidator = () => {
                     <strong className="text-foreground">Ficha de Bens e Direitos (Grupo 04 - Aplicações e Investimentos):</strong> Informe a posição em 31/12/2026 de cada ação remanescente com o custo de aquisição acumulado em Reais.
                   </li>
                   <li>
-                    <strong className="text-foreground">Ficha de Rendimentos de Aplicações Financeiras no Exterior:</strong> Lance o lucro líquido de <strong>R$ 7.000,00</strong> auferido na Avenue. O próprio programa do IRPF 2027 calculará os <strong>15% (R$ 1.050,00)</strong> no quadro de apuração definitiva da DAA.
+                    <strong className="text-foreground">Ficha de Rendimentos de Aplicações Financeiras no Exterior:</strong>{" "}
+                    {taxSummary.totalOffshoreProfitBRL > 0 ? (
+                      <>
+                        Lance o lucro líquido de <strong>{formatBRL(taxSummary.totalOffshoreProfitBRL)}</strong> auferido no exterior. O próprio programa do IRPF 2027 calculará os <strong>15% ({formatBRL(taxSummary.totalEstimatedTaxBRL)})</strong> no quadro de apuração definitiva da DAA.
+                      </>
+                    ) : (
+                      <>
+                        Caso haja alienações com lucro líquido apurado no ano-calendário em corretoras no exterior, lance o ganho líquido consolidado na ficha correspondente do IRPF para apuração à alíquota de 15%.
+                      </>
+                    )}
                   </li>
                   <li>
                     <strong className="text-foreground">Sem DARF Mensal:</strong> Não emita DARF mensal pelo SicalcWeb no decorrer do ano para ações no exterior. O recolhimento é consolidado na quota única ou parcelas do IRPF 2027 até <strong>Maio/2027</strong>.

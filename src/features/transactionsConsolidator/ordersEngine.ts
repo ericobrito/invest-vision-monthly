@@ -86,8 +86,16 @@ export class OrdersConsolidatorEngine {
           ]);
 
           const cleanParsed = parsed.filter((o: any) => {
-            // Priority 1: User manual records are SACROSANCT and ALWAYS preserved
-            if (o.source === "MANUAL" || o.id?.startsWith("ord_usr_") || o.id?.startsWith("trade_usr_")) {
+            // Priority 1: User manual records and CSV imports are SACROSANCT and ALWAYS preserved
+            const srcStr = String(o.source || "");
+            if (
+              srcStr === "MANUAL" ||
+              srcStr === "CSV_IMPORT" ||
+              srcStr === "CSV" ||
+              o.id?.startsWith("ord_usr_") ||
+              o.id?.startsWith("trade_usr_") ||
+              o.id?.startsWith("csv_")
+            ) {
               return true;
             }
             // Priority 2: Filter out known fictional/mock template orders

@@ -72,7 +72,15 @@ export class CryptoAccountingEngine {
 
             parsed.forEach((t: CryptoTrade) => {
               // Priority 1: User manual records and CSV imports are SACROSANCT and ALWAYS preserved
-              if (t.source === "MANUAL" || t.id?.startsWith("ord_usr_") || t.id?.startsWith("trade_usr_") || t.source === "CSV_IMPORT") {
+              const srcStr = String(t.source || "");
+              if (
+                srcStr === "MANUAL" ||
+                srcStr === "CSV_IMPORT" ||
+                srcStr === "CSV" ||
+                t.id?.startsWith("ord_usr_") ||
+                t.id?.startsWith("trade_usr_") ||
+                t.id?.startsWith("csv_")
+              ) {
                 defaultMap.set(t.id, t);
                 return;
               }
@@ -391,7 +399,8 @@ export class CryptoAccountingEngine {
     sortedTrades.forEach((t) => monthSet.add(t.dateTime.slice(0, 7)));
     disposals.forEach((d) => monthSet.add(d.dateTime.slice(0, 7)));
 
-    // Ensure 2026-09 is present
+    // Ensure current month and 2026-09 are present
+    monthSet.add(new Date().toISOString().slice(0, 7));
     monthSet.add("2026-09");
 
     const monthlySummaries: Record<string, CryptoTaxMonthSummary> = {};

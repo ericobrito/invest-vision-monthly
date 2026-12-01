@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { ExchangeOrdersSyncService } from "@/services/ExchangeOrdersSyncService";
+import { ExchangeOrdersSyncService, type CustodyDiscrepancy } from "@/services/ExchangeOrdersSyncService";
+import { CustodyReconciliationBanner } from "@/components/CustodyReconciliationBanner";
 import {
   ArrowDownRight,
   BarChart3,
@@ -136,7 +137,7 @@ export function GCAPGuideCard() {
 }
 
 export function CryptoAccountingDashboard() {
-  const [selectedMonth, setSelectedMonth] = useState<string>("2026-11");
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
   const [activeTab, setActiveTab] = useState<string>("ledger");
   const [csvText, setCsvText] = useState("");
   const [csvBroker, setCsvBroker] = useState("Binance");
@@ -358,12 +359,17 @@ export function CryptoAccountingDashboard() {
   ]);
 
   const [isSyncingOnline, setIsSyncingOnline] = useState(false);
+  const [syncDiagnostics, setSyncDiagnostics] = useState<{
+    backendOutdated: boolean;
+    discrepancies: CustodyDiscrepancy[];
+  }>(() => ExchangeOrdersSyncService.getLastDiagnostics());
 
   useEffect(() => {
     // Run bidirectional sync on mount to ensure both engines speak the same truth
     CryptoOrdersBridgeService.syncBothEngines();
 
     const onSynced = () => {
+      setSyncDiagnostics(ExchangeOrdersSyncService.getLastDiagnostics());
       setRefreshKey((k) => k + 1);
     };
     window.addEventListener("exchange_orders_synced", onSynced);
@@ -371,7 +377,14 @@ export function CryptoAccountingDashboard() {
     window.addEventListener("consolidated_orders_updated", onSynced);
 
     // Auto-sync exchange trades in the background when opening the dashboard
-    ExchangeOrdersSyncService.syncAllTrades({ silent: true }).catch(() => null);
+    ExchangeOrdersSyncService.syncAllTrades({ silent: true })
+      .then((res) => {
+        setSyncDiagnostics({
+          backendOutdated: Boolean(res.backendOutdated),
+          discrepancies: res.discrepancies || [],
+        });
+      })
+      .catch(() => null);
 
     return () => {
       window.removeEventListener("exchange_orders_synced", onSynced);
@@ -383,15 +396,27 @@ export function CryptoAccountingDashboard() {
   const handleSyncOnlineTrades = async () => {
     setIsSyncingOnline(true);
     try {
-      await ExchangeOrdersSyncService.syncAllTrades();
+      const res = await ExchangeOrdersSyncService.syncAllTrades();
       CryptoOrdersBridgeService.syncBothEngines();
+      const discrepancies = await ExchangeOrdersSyncService.reconcileWithLiveCustody();
+      setSyncDiagnostics({
+        backendOutdated: Boolean(res.backendOutdated),
+        discrepancies,
+      });
       setRefreshKey((k) => k + 1);
-      toast.success("Sincronização com exchanges concluída com sucesso!");
     } catch {
       toast.error("Erro na sincronização de exchanges.");
     } finally {
       setIsSyncingOnline(false);
     }
+  };
+
+  const refreshCustodyReconciliation = () => {
+    ExchangeOrdersSyncService.reconcileWithLiveCustody()
+      .then((discrepancies) => {
+        setSyncDiagnostics((prev) => ({ ...prev, discrepancies }));
+      })
+      .catch(() => null);
   };
 
   const handleImportCSV = () => {
@@ -402,6 +427,7 @@ export function CryptoAccountingDashboard() {
     setCsvText("");
     setIsImporting(false);
     setRefreshKey((k) => k + 1);
+    refreshCustodyReconciliation();
     toast.success(`${count} ordens importadas e sincronizadas com o Consolidador!`);
   };
 
@@ -425,6 +451,7 @@ export function CryptoAccountingDashboard() {
 
     CryptoOrdersBridgeService.addCryptoTrade(trade);
     setRefreshKey((k) => k + 1);
+    refreshCustodyReconciliation();
     toast.success(`Ordem de ${manualSide === "BUY" ? "Compra" : "Venda"} vinculada e sincronizada com o Consolidador!`);
   };
 
@@ -432,6 +459,7 @@ export function CryptoAccountingDashboard() {
     if (window.confirm("Deseja excluir esta ordem? Ela será removida também do Consolidador.")) {
       CryptoOrdersBridgeService.deleteTradeOrOrder(id);
       setRefreshKey((k) => k + 1);
+      refreshCustodyReconciliation();
       toast.success("Ordem removida e sincronizada em todos os módulos!");
     }
   };
@@ -441,6 +469,7 @@ export function CryptoAccountingDashboard() {
       cryptoAccountingEngine.resetToDefault();
       CryptoOrdersBridgeService.syncBothEngines();
       setRefreshKey((k) => k + 1);
+      refreshCustodyReconciliation();
       toast.success("Ordens restauradas para o estado oficial canônico.");
     }
   };
@@ -636,6 +665,14 @@ export function CryptoAccountingDashboard() {
             </div>
           </div>
         </div>
+
+        <CustodyReconciliationBanner
+          backendOutdated={syncDiagnostics.backendOutdated}
+          discrepancies={syncDiagnostics.discrepancies}
+          isSyncing={isSyncingOnline}
+          onSyncClick={handleSyncOnlineTrades}
+          onImportCsvClick={() => setActiveTab("ledger")}
+        />
 
         {/* Four Main Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
