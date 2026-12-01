@@ -57,7 +57,7 @@ function normalizeBrokerName(provider: string): string {
 }
 
 export class ExchangeOrdersSyncService {
-  private static isSyncing = false;
+  private static inFlightSync: Promise<ExchangeSyncResult> | null = null;
   private static lastSyncDiagnostics: {
     backendOutdated: boolean;
     discrepancies: CustodyDiscrepancy[];
@@ -183,17 +183,19 @@ export class ExchangeOrdersSyncService {
    * Tax Ledger and Orders Consolidator, then reconciles against live custody.
    */
   public static async syncAllTrades(options?: { silent?: boolean }): Promise<ExchangeSyncResult> {
-    if (this.isSyncing) {
-      return {
-        success: false,
-        count: 0,
-        newTradesCount: 0,
-        trades: [],
-        discrepancies: this.lastSyncDiagnostics.discrepancies,
-      };
+    if (this.inFlightSync) {
+      return await this.inFlightSync;
     }
 
-    this.isSyncing = true;
+    this.inFlightSync = this.executeSyncAllTrades(options);
+    try {
+      return await this.inFlightSync;
+    } finally {
+      this.inFlightSync = null;
+    }
+  }
+
+  private static async executeSyncAllTrades(options?: { silent?: boolean }): Promise<ExchangeSyncResult> {
     try {
       console.log("[ExchangeOrdersSyncService] Triggering online exchange trades sync...");
 
@@ -378,8 +380,6 @@ export class ExchangeOrdersSyncService {
         discrepancies: this.lastSyncDiagnostics.discrepancies,
         errorMessage: msg,
       };
-    } finally {
-      this.isSyncing = false;
     }
   }
 }
