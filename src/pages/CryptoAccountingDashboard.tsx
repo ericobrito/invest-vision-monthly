@@ -424,11 +424,15 @@ export function CryptoAccountingDashboard() {
     setIsImporting(true);
     const count = cryptoAccountingEngine.importCSV(csvText, csvBroker);
     CryptoOrdersBridgeService.syncBothEngines();
-    setCsvText("");
     setIsImporting(false);
-    setRefreshKey((k) => k + 1);
-    refreshCustodyReconciliation();
-    toast.success(`${count} ordens importadas e sincronizadas com o Consolidador!`);
+    if (count > 0) {
+      setCsvText("");
+      setRefreshKey((k) => k + 1);
+      refreshCustodyReconciliation();
+      toast.success(`${count} ordem(ns) importada(s) e sincronizada(s) com o Consolidador!`);
+    } else {
+      toast.error("Nenhuma ordem válida identificada no CSV. Verifique as colunas (Date, Asset/Pair, Side, Quantity, Price).");
+    }
   };
 
   const handleAddManualTrade = () => {
