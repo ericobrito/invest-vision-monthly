@@ -24,6 +24,7 @@ export type Database = {
           timestamp: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           data?: Json | null
           exchange?: string | null
@@ -73,6 +74,7 @@ export type Database = {
           triggered_by: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           anomalies_count?: number
           bybit_total_brl?: number | null
@@ -139,6 +141,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           applied_amount?: number
           applied_amount_brl?: number | null
@@ -235,6 +238,7 @@ export type Database = {
           value_mode: string
           year_started: string | null
         }
+        ComputedFields: never
         Insert: {
           annual_rate?: number | null
           annual_return?: number | null
@@ -347,6 +351,7 @@ export type Database = {
           user_id: string
           variable_income: number | null
         }
+        ComputedFields: never
         Insert: {
           brazil?: number | null
           change_percentage?: number | null
@@ -398,6 +403,7 @@ export type Database = {
           wallet_type: string | null
           wallets: Json | null
         }
+        ComputedFields: never
         Insert: {
           asset: string
           brl_value?: number | null
@@ -458,6 +464,7 @@ export type Database = {
           user_context: Json | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           component_stack?: string | null
           created_at?: string
@@ -506,6 +513,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -540,6 +548,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           api_key: string
           api_secret: string
@@ -585,6 +594,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           asset_type?: string
           broker: string
@@ -638,6 +648,7 @@ export type Database = {
           user_id: string
           value: number
         }
+        ComputedFields: never
         Insert: {
           category: string
           created_at?: string
@@ -672,6 +683,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           actual_aporte?: number | null
           actual_emergency_reserve?: number | null
@@ -710,6 +722,7 @@ export type Database = {
           user_id: string
           years_horizon: number | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
