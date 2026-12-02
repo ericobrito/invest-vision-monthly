@@ -37,7 +37,14 @@ async function call<T = Record<string, unknown>>(
   const { data, error } = await supabase.functions.invoke("variable-assets", {
     body,
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    const response = (error as { context?: Response }).context;
+    if (response && typeof response.clone === "function") {
+      const payload = await response.clone().json().catch(() => null);
+      if (typeof payload?.error === "string") throw new Error(payload.error);
+    }
+    throw new Error(error.message);
+  }
   if (!data?.success) throw new Error(data?.error ?? "Request failed");
   return data as T & { success: boolean };
 }

@@ -26,6 +26,9 @@ export class CryptoOrdersBridgeService {
    * Translates a crypto ConsolidatedOrder into a CryptoTrade for cryptoAccountingEngine.
    */
   public static orderToTrade(order: ConsolidatedOrder): CryptoTrade {
+    if (order.orderType !== "BUY" && order.orderType !== "SELL") {
+      throw new Error("Somente compras e vendas podem ser convertidas em operações cripto.");
+    }
     const fx = order.fxRate > 0 ? order.fxRate : 5.0740;
     const priceUSD = order.unitPriceUSD != null && order.unitPriceUSD > 0
       ? order.unitPriceUSD
@@ -55,7 +58,7 @@ export class CryptoOrdersBridgeService {
       quoteCurrency: "USD",
       transactionType: "SPOT",
       country: brokerMeta.country || "KY",
-      source: (order.source as any) || "API",
+      source: order.source === "MANUAL" ? "MANUAL" : "API",
       notes: order.notes,
     };
   }
@@ -96,7 +99,12 @@ export class CryptoOrdersBridgeService {
       netValueUSD: Number(netUSDValue(trade.side, grossValueUSD, feeUSD).toFixed(2)),
       netValueBRL: Number(netBRLValue(trade.side, grossValueBRL, feeBRL).toFixed(2)),
       weightedAvgPriceAfterBRL: Number(unitPriceBRL.toFixed(4)),
-      source: trade.source || "API_SYNC",
+      source: trade.source === "API"
+        ? trade.broker.toLowerCase().includes("coinbase") ? "API_COINBASE"
+        : trade.broker.toLowerCase().includes("bybit") ? "API_BYBIT"
+        : trade.broker.toLowerCase().includes("mercado") ? "API_MERCADO_BITCOIN"
+        : "API_BINANCE"
+        : "MANUAL",
       notes: trade.notes,
     };
   }
@@ -112,7 +120,7 @@ export class CryptoOrdersBridgeService {
 
     try {
       const allOrders = ordersConsolidatorEngine.getOrders();
-      const cryptoOrders = allOrders.filter((o) => o.category === "crypto");
+      const cryptoOrders = allOrders.filter((o) => o.category === "crypto" && (o.orderType === "BUY" || o.orderType === "SELL"));
       const allTrades = cryptoAccountingEngine.getTrades();
 
       const tradesById = new Map<string, CryptoTrade>(allTrades.map((t) => [t.id, t]));
@@ -166,7 +174,7 @@ export class CryptoOrdersBridgeService {
    */
   public static addConsolidatedOrder(order: ConsolidatedOrder): void {
     ordersConsolidatorEngine.addOrder(order);
-    if (order.category === "crypto") {
+    if (order.category === "crypto" && (order.orderType === "BUY" || order.orderType === "SELL")) {
       const trade = this.orderToTrade(order);
       cryptoAccountingEngine.addTrade(trade);
     }

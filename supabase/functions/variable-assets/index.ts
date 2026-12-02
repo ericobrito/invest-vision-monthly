@@ -1,12 +1,9 @@
 // Variable Assets backend: connects to real exchanges, fetches balances,
 // resolves prices, and persists positions. NO MOCK DATA.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-};
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { z } from "npm:zod@3";
+import { connectionRecords, errorMessage, RequestError } from "./connectionSupport.ts";
 
 type Provider =
   | "binance"
@@ -797,7 +794,7 @@ async function fetchBybit(key: string, secret: string): Promise<NormalizedBalanc
 
 // Base64URL helpers
 function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
-  const ab = buf instanceof Uint8Array ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : buf;
+  const ab = buf instanceof Uint8Array ? asBuffer(buf) : buf;
   return toBase64(ab).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
@@ -1082,7 +1079,7 @@ async function fetchCoinbase(
         usdValue: fiatValue > 0 ? fiatValue : undefined,
         walletType: "PORTFOLIO_SPOT",
       } satisfies NormalizedBalance;
-      onNormalized?.(normalized);
+      logNormalized("coinbase", normalized);
       upsert(normalized);
     }
     return positions.length;
@@ -1214,7 +1211,7 @@ async function fetchCoinbase(
         usdValue: st.native_amount?.currency?.toUpperCase() === "USD" ? nativeVal : undefined,
         walletType: "STAKING",
       } satisfies NormalizedBalance;
-      onNormalized?.(normalized);
+      logNormalized("coinbase", normalized);
       upsert(normalized);
     }
   } catch (e) {
@@ -2024,7 +2021,7 @@ async function syncConnection(connectionId: string, expectedTotal?: number) {
   }
 }
 
-async function handle(body: Action) {
+async function handle(body: Action, userId?: string) {
   switch (body.action) {
     case "list": {
       const [conns, positions] = await Promise.all([
@@ -2042,9 +2039,11 @@ async function handle(body: Action) {
       }
       if (!api_key || !api_secret) throw new Error("Missing credentials");
 
+      const records = connectionRecords(userId, { provider, label, api_key, api_secret, passphrase });
+
       const { data: conn, error } = await admin
         .from("va_connections")
-        .insert({ provider, label: label ?? null, status: "active" })
+        .insert(records.connection)
         .select("id")
         .single();
       if (error) throw error;
@@ -2053,9 +2052,7 @@ async function handle(body: Action) {
         .from("va_credentials")
         .insert({
           connection_id: conn.id,
-          api_key,
-          api_secret,
-          passphrase: passphrase ?? null,
+          ...records.credentials,
         });
       if (cErr) {
         await admin.from("va_connections").delete().eq("id", conn.id);
@@ -2233,14 +2230,33 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
     const body = await req.json();
-    const result = await handle(body);
+    let userId: string | undefined;
+    if (body?.action === "connect") {
+      const parsed = z.object({
+        action: z.literal("connect"),
+        provider: z.enum(["binance", "bybit", "coinbase", "kraken", "mercado_bitcoin", "pluggy", "investment_bloom"]),
+        label: z.string().max(255).optional(),
+        api_key: z.string().min(1).max(8192),
+        api_secret: z.string().min(1).max(16384),
+        passphrase: z.string().max(8192).optional(),
+      }).safeParse(body);
+      if (!parsed.success) throw new RequestError("Dados da conexão inválidos. Confira a corretora e as credenciais.");
+      const token = req.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+      if (!token) throw new RequestError("Entre na sua conta para conectar a corretora.", 401);
+      const { data, error } = await admin.auth.getUser(token);
+      if (error || !data.user) throw new RequestError("Sua sessão expirou. Entre novamente para conectar a corretora.", 401);
+      userId = data.user.id;
+      Object.assign(body, parsed.data);
+    }
+    const result = await handle(body, userId);
     return new Response(JSON.stringify({ success: true, ...result }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = errorMessage(e);
+    console.error("[variable-assets] request failed:", msg);
     return new Response(JSON.stringify({ success: false, error: msg }), {
-      status: 400,
+      status: e instanceof RequestError ? e.status : 400,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }

@@ -315,6 +315,7 @@ export class ExchangeOrdersSyncService {
             feeBRL: feeBRL,
             netValueUSD: Number(netUSD.toFixed(2)),
             netValueBRL: Number(netBRL.toFixed(2)),
+            weightedAvgPriceAfterBRL: Number((t.unitPriceUSD * fx).toFixed(4)),
             source: orderSource,
             notes: t.notes || `Sincronização automática ${t.broker}`,
           });
