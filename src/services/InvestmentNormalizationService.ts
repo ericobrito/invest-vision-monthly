@@ -109,11 +109,14 @@ export class InvestmentNormalizationService {
         finalApplied = totals.applied;
         finalAppliedBRL = totals.appliedBRL;
       } else if (mode === "CONNECTED" && connAssets && connAssets.length > 0) {
+        const dbInvCurrency = (inv.currency || "BRL").toUpperCase();
+        const dbAppliedBRL = rawAppliedBRL ?? (dbInvCurrency === "BRL" && inv.applied != null ? Number(inv.applied) : undefined);
         const totals = resolveInvestmentTotals(
           {
             mode: "CONNECTED",
             value: rawNum,
             applied: inv.applied != null ? Number(inv.applied) : undefined,
+            appliedBRL: dbAppliedBRL,
             currency: invCurrency,
           },
           connAssets,

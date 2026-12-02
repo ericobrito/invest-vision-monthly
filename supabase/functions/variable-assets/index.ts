@@ -1339,7 +1339,7 @@ async function fetchMercadoBitcoin(
   const auth = await fetch("https://api.mercadobitcoin.net/api/v4/authorize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ login: key, password: secret }),
+    body: JSON.stringify({ login: key.trim(), password: secret.trim() }),
   });
   if (!auth.ok) throw new Error(`MB auth: ${auth.status} ${await auth.text()}`);
   const { access_token } = await auth.json();

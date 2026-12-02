@@ -185,7 +185,7 @@ function rateFor(currency: string | undefined, rates?: Record<string, number>): 
  * Portfolio aggregation MUST use `valueBRL`.
  */
 export function resolveInvestmentTotals(
-  inv: Pick<Investment, 'mode' | 'value' | 'applied' | 'positions' | 'currency'>,
+  inv: Pick<Investment, 'mode' | 'value' | 'applied' | 'positions' | 'currency'> & { valueBRL?: number; appliedBRL?: number },
   connectionAssets?: { appliedAmount?: number; currentValue: number; currency?: string }[],
   fxRates?: Record<string, number>,
 ): { value: number; applied?: number; valueBRL: number; appliedBRL?: number } {
@@ -220,26 +220,33 @@ export function resolveInvestmentTotals(
 
   if (mode === 'CONNECTED' && connectionAssets && connectionAssets.length > 0) {
     let valueBRL = 0;
-    let appliedBRL = 0;
+    let appliedFromConnBRL = 0;
     for (const a of connectionAssets) {
       const cv = Number(a.currentValue) || 0;
       const ap = Number(a.appliedAmount) || 0;
       const isAssetForeign = a.currency && a.currency.toUpperCase() !== "BRL";
       const rate = isAssetForeign ? rateFor(a.currency, fxRates) : 1;
       valueBRL += isAssetForeign ? cv * rate : cv;
-      appliedBRL += isAssetForeign ? ap * rate : ap;
+      appliedFromConnBRL += isAssetForeign ? ap * rate : ap;
     }
     const isInvForeign = inv.currency && inv.currency.toUpperCase() !== "BRL";
     const invRate = isInvForeign ? rateFor(inv.currency, fxRates) : 1;
+    const explicitAppliedBRL = inv.appliedBRL != null
+      ? Number(inv.appliedBRL)
+      : (inv.applied != null && Number(inv.applied) > 0
+          ? (isInvForeign ? Number(inv.applied) * invRate : Number(inv.applied))
+          : 0);
+    const effectiveAppliedBRL = appliedFromConnBRL > 0 ? appliedFromConnBRL : explicitAppliedBRL;
+
     const valueNative = isInvForeign && invRate > 0 ? Number((valueBRL / invRate).toFixed(2)) : Number(valueBRL.toFixed(2));
-    const appliedNative = isInvForeign && invRate > 0 && appliedBRL > 0
-      ? Number((appliedBRL / invRate).toFixed(2))
-      : (appliedBRL > 0 ? Number(appliedBRL.toFixed(2)) : inv.applied);
+    const appliedNative = effectiveAppliedBRL > 0
+      ? (isInvForeign && invRate > 0 ? Number((effectiveAppliedBRL / invRate).toFixed(2)) : Number(effectiveAppliedBRL.toFixed(2)))
+      : inv.applied;
     return {
       value: valueNative,
       applied: appliedNative,
       valueBRL: Number(valueBRL.toFixed(2)),
-      appliedBRL: appliedBRL > 0 ? Number(appliedBRL.toFixed(2)) : undefined,
+      appliedBRL: effectiveAppliedBRL > 0 ? Number(effectiveAppliedBRL.toFixed(2)) : undefined,
     };
   }
 

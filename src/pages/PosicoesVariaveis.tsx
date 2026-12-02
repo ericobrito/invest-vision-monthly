@@ -153,6 +153,7 @@ export default function PosicoesVariaveis() {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [label, setLabel] = useState("");
+  const [reconnectingConnId, setReconnectingConnId] = useState<string | null>(null);
 
   // Manual dialog
   const [manualOpen, setManualOpen] = useState(false);
@@ -161,27 +162,37 @@ export default function PosicoesVariaveis() {
   const [mBroker, setMBroker] = useState("");
 
   const handleConnect = async () => {
-    if (!apiKey || !apiSecret) {
+    const trimmedKey = apiKey.trim();
+    const trimmedSecret = apiSecret.trim();
+    const trimmedLabel = label.trim();
+    if (!trimmedKey || !trimmedSecret) {
       toast({ title: "Credenciais obrigatórias", variant: "destructive" });
       return;
     }
     try {
       const res = await connect({
         provider,
-        label: label || undefined,
-        api_key: apiKey,
-        api_secret: apiSecret,
+        label: trimmedLabel || undefined,
+        api_key: trimmedKey,
+        api_secret: trimmedSecret,
       });
       if (res.sync_error) {
+        if (res.connection_id) {
+          await disconnect(res.connection_id).catch(() => null);
+        }
         toast({
-          title: "Conectado, mas a sincronização falhou",
+          title: "Falha ao autenticar na corretora",
           description: res.sync_error,
           variant: "destructive",
         });
-      } else {
-        toast({ title: "Corretora conectada", description: providerLabels[provider] });
+        return;
       }
+      if (reconnectingConnId && reconnectingConnId !== res.connection_id) {
+        await disconnect(reconnectingConnId).catch(() => null);
+      }
+      toast({ title: "Corretora conectada", description: providerLabels[provider] });
       setConnectOpen(false);
+      setReconnectingConnId(null);
       setApiKey(""); setApiSecret(""); setLabel("");
     } catch (e) {
       toast({
@@ -521,15 +532,23 @@ export default function PosicoesVariaveis() {
                 </DialogFooter>
               </DialogContent>
             </Dialog>
-            <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
+            <Dialog
+              open={connectOpen}
+              onOpenChange={(isOpen) => {
+                setConnectOpen(isOpen);
+                if (!isOpen) setReconnectingConnId(null);
+              }}
+            >
               <DialogTrigger asChild>
-                <Button size="sm">
+                <Button size="sm" onClick={() => setReconnectingConnId(null)}>
                   <Plug className="w-4 h-4 mr-1" /> Conectar Corretora
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Conectar corretora real</DialogTitle>
+                  <DialogTitle>
+                    {reconnectingConnId ? "Reconectar corretora" : "Conectar corretora real"}
+                  </DialogTitle>
                 </DialogHeader>
                 <div className="space-y-3">
                   <div>
@@ -553,7 +572,9 @@ export default function PosicoesVariaveis() {
                         ? "Key Name"
                         : provider === "investment_bloom"
                           ? "Supabase URL"
-                          : "API Key"}
+                          : provider === "mercado_bitcoin"
+                            ? "Login / Token ID (API v4)"
+                            : "API Key"}
                     </Label>
                     <Input
                       value={apiKey}
@@ -564,7 +585,9 @@ export default function PosicoesVariaveis() {
                           ? "organizations/{org_id}/apiKeys/{key_id}"
                           : provider === "investment_bloom"
                             ? "https://your-project.supabase.co"
-                            : ""
+                            : provider === "mercado_bitcoin"
+                              ? "Login da chave API v4"
+                              : ""
                       }
                     />
                   </div>
@@ -574,7 +597,9 @@ export default function PosicoesVariaveis() {
                         ? "EC Private Key (PEM)"
                         : provider === "investment_bloom"
                           ? "Supabase Anon Key"
-                          : "API Secret"}
+                          : provider === "mercado_bitcoin"
+                            ? "Senha / Token Secret (API v4)"
+                            : "API Secret"}
                     </Label>
                     {provider === "coinbase" ? (
                       <textarea
@@ -591,13 +616,21 @@ export default function PosicoesVariaveis() {
                         value={apiSecret}
                         onChange={(e) => setApiSecret(e.target.value)}
                         autoComplete="off"
-                        placeholder={provider === "investment_bloom" ? "eyJhbGciOi..." : ""}
+                        placeholder={
+                          provider === "investment_bloom"
+                            ? "eyJhbGciOi..."
+                            : provider === "mercado_bitcoin"
+                              ? "Senha da chave API v4"
+                              : ""
+                        }
                       />
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {provider === "investment_bloom" ? (
                       <>Insira a URL e a Anon Key do Supabase do seu projeto Investment Bloom para importar seus dados.</>
+                    ) : provider === "mercado_bitcoin" ? (
+                      <>Gere o par <strong>Login / Senha</strong> em <strong>Mercado Bitcoin → Configurações → Chaves de API v4</strong> (permissão somente leitura). Chaves antigas TAPI v3 ou senha da conta não funcionam na API v4.</>
                     ) : (
                       <>Use apenas chaves <strong>somente leitura</strong>. As credenciais ficam armazenadas no backend.</>
                     )}
@@ -738,7 +771,24 @@ export default function PosicoesVariaveis() {
                       <p className="text-xs text-destructive mt-1">{c.lastError}</p>
                     )}
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex gap-1 items-center">
+                    {c.status === "error" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs mr-1"
+                        onClick={() => {
+                          setReconnectingConnId(c.id);
+                          setProvider(c.provider);
+                          setLabel(c.label || "");
+                          setApiKey("");
+                          setApiSecret("");
+                          setConnectOpen(true);
+                        }}
+                      >
+                        Reconectar
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"

@@ -26,14 +26,25 @@ export function useUpdateInvestment() {
         .single();
       if (!snap) throw new Error("Snapshot not found");
 
-      const { data: invRows } = await supabase
-        .from("investments")
-        .select("*")
-        .eq("snapshot_id", snap.id)
-        .eq("name", investmentName);
-      if (!invRows || invRows.length === 0) throw new Error("Investment not found");
+      let invRow: any = null;
+      if (updated.id) {
+        const { data: byId } = await supabase
+          .from("investments")
+          .select("*")
+          .eq("id", updated.id)
+          .maybeSingle();
+        if (byId) invRow = byId;
+      }
+      if (!invRow) {
+        const { data: invRows } = await supabase
+          .from("investments")
+          .select("*")
+          .eq("snapshot_id", snap.id)
+          .eq("name", investmentName);
+        if (invRows && invRows.length > 0) invRow = invRows[0];
+      }
+      if (!invRow) throw new Error("Investment not found");
 
-      const invRow = invRows[0];
       const mode = updated.mode || "CONSOLIDATED";
 
       // Pre-compute BRL values on each position so DB is the audit source of truth.
@@ -77,6 +88,8 @@ export function useUpdateInvestment() {
           mode,
           value: updated.value,
           applied: updated.applied,
+          valueBRL: updated.valueBRL,
+          appliedBRL: updated.appliedBRL,
           positions: positionsWithBRL,
           currency: updated.currency || "BRL",
         },
