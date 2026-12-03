@@ -29,9 +29,37 @@ async function fetchBrapi(symbol: string): Promise<QuoteResult | null> {
   }
 }
 
-async function fetchCoingecko(symbol: string): Promise<QuoteResult | null> {
+const KNOWN_CRYPTOS = new Set([
+  'BTC', 'ETH', 'SOL', 'BNB', 'USDT', 'USDC', 'ADA', 'XRP', 'DOGE',
+  'DOT', 'LINK', 'AVAX', 'MATIC', 'POL', 'LTC', 'UNI', 'NEAR', 'APT', 'SUI',
+]);
+
+async function fetchBinanceCrypto(symbol: string): Promise<QuoteResult | null> {
   try {
-    const s = symbol.toLowerCase();
+    const clean = symbol.toUpperCase().replace(/-USD$/, '');
+    if (clean === 'USDT' || clean === 'USDC') {
+      return { symbol: clean, name: clean, price: 1, currency: 'USD', provider: 'binance' };
+    }
+    const res = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(clean)}USDT`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const price = Number(json?.price);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    return {
+      symbol: clean,
+      name: clean,
+      price,
+      currency: 'USD',
+      provider: 'binance',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCoingecko(symbol: string, preferUsd = false): Promise<QuoteResult | null> {
+  try {
+    const s = symbol.toLowerCase().replace(/-usd$/, '');
     // Try as id first, then resolve by symbol via search
     const map: Record<string, string> = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdt: 'tether', usdc: 'usd-coin', ada: 'cardano', xrp: 'ripple', doge: 'dogecoin' };
     let id = map[s] || s;
@@ -48,12 +76,15 @@ async function fetchCoingecko(symbol: string): Promise<QuoteResult | null> {
     }
     const entry = json[id];
     if (!entry) return null;
+    const useUsd = preferUsd ? entry.usd != null : entry.brl == null;
     return {
       symbol: symbol.toUpperCase(),
       name: id,
-      price: Number(entry.brl ?? entry.usd),
-      currency: entry.brl ? 'BRL' : 'USD',
-      changePct: entry.brl_24h_change != null ? Number(entry.brl_24h_change) : undefined,
+      price: Number(useUsd ? entry.usd : (entry.brl ?? entry.usd)),
+      currency: useUsd ? 'USD' : (entry.brl ? 'BRL' : 'USD'),
+      changePct: (useUsd ? entry.usd_24h_change : entry.brl_24h_change) != null
+        ? Number(useUsd ? entry.usd_24h_change : entry.brl_24h_change)
+        : undefined,
       provider: 'coingecko',
     };
   } catch {
@@ -94,18 +125,28 @@ Deno.serve(async (req) => {
     if (action === 'quote') {
       const symbol = String(body.symbol || '').trim();
       const provider = String(body.provider || 'auto').toLowerCase();
+      const assetType = String(body.type || '').toLowerCase();
       if (!symbol) {
         return new Response(JSON.stringify({ error: 'symbol required' }), {
           status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
 
+      const upperClean = symbol.toUpperCase().replace(/-USD$/, '');
+      const isCrypto = assetType === 'crypto' || symbol.toUpperCase().endsWith('-USD') || KNOWN_CRYPTOS.has(upperClean);
+
       let result: QuoteResult | null = null;
-      if (provider === 'brapi') result = await fetchBrapi(symbol);
-      else if (provider === 'coingecko' || provider === 'bybit' || provider === 'coinbase' || provider === 'binance') result = await fetchCoingecko(symbol);
-      else if (provider === 'yahoo') result = await fetchYahoo(symbol);
-      else {
-        // auto detect
+      if (provider === 'brapi') {
+        result = await fetchBrapi(symbol);
+      } else if (provider === 'coingecko' || provider === 'bybit' || provider === 'coinbase' || provider === 'binance') {
+        result = await fetchCoingecko(symbol) || await fetchBinanceCrypto(symbol);
+      } else if (provider === 'yahoo') {
+        const yahooSym = isCrypto && !symbol.includes('-') ? `${upperClean}-USD` : symbol;
+        result = await fetchYahoo(yahooSym);
+      } else if (isCrypto) {
+        result = await fetchBinanceCrypto(upperClean) || await fetchYahoo(`${upperClean}-USD`) || await fetchCoingecko(upperClean, true);
+      } else {
+        // auto detect stocks/ETFs/B3
         result = await fetchBrapi(symbol) || await fetchYahoo(symbol) || await fetchCoingecko(symbol);
       }
 

@@ -1,5 +1,6 @@
 import portfolioCalculationService, { type PositionInput, type InvestmentInput } from "@/services/PortfolioCalculationService";
 import { CryptoTaxEngine } from "@/features/cryptoAccounting/cryptoTaxEngine";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import type { CryptoDisposal } from "@/features/cryptoAccounting/types";
 import type {
   IntelligentPlanConfig,
@@ -139,7 +140,7 @@ export class IntelligentPlanEngine {
         averagePrice: pos.averagePrice,
         currentPrice: pos.currentPrice,
         currency: pos.currency || "BRL",
-        fxRate: pos.fxRate || 5.45,
+        fxRate: pos.fxRate || (pos.currency === "USD" ? FALLBACK_USD_BRL : 1),
         appliedAmountBRL: pos.appliedAmountBRL,
         currentValueBRL: pos.currentValueBRL,
       });

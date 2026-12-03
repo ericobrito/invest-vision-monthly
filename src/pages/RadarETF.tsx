@@ -30,6 +30,7 @@ import { calculateEtfScore } from "@/features/etfRadar/scores/etfScoreEngine";
 import { detectEtfTrend } from "@/features/etfRadar/trends/etfTrendDetector";
 import { getEtfHoldingsDrilldown, type ETFHoldingsDrilldown } from "@/features/etfRadar/portfolios/etfPortfolioModel";
 import { etfBacktestEngine, DEFAULT_PRESET_STRATEGIES } from "@/features/etfRadar/backtests/etfBacktestEngine";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import type {
   ETFMetrics,
   ETFScoreBreakdown,
@@ -43,7 +44,7 @@ export default function RadarETF() {
   const [currencyMode, setCurrencyMode] = useState<"USD" | "BRL">("USD");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
-  const [fxRate, setFxRate] = useState(5.45);
+  const [fxRate, setFxRate] = useState(FALLBACK_USD_BRL);
 
   // Drilldown modal state
   const [activeDrilldown, setActiveDrilldown] = useState<ETFHoldingsDrilldown | null>(null);
@@ -85,8 +86,8 @@ export default function RadarETF() {
   // Backtest memoized calculation
   const backtestResult = useMemo(() => {
     const strat = DEFAULT_PRESET_STRATEGIES.find((s) => s.id === selectedStrategyId) || DEFAULT_PRESET_STRATEGIES[0];
-    return etfBacktestEngine.runBacktest(strat, initialCapital, rebalanceFreq);
-  }, [selectedStrategyId, rebalanceFreq, initialCapital]);
+    return etfBacktestEngine.runBacktest(strat, initialCapital, rebalanceFreq, 2016, 2025, fxRate);
+  }, [selectedStrategyId, rebalanceFreq, initialCapital, fxRate]);
 
   const filteredEtfs = useMemo(() => {
     return ETF_UNIVERSE.filter((etf) => {

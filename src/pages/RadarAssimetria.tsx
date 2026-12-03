@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useRadarData } from "@/hooks/useRadarData";
 import { useSnapshots } from "@/hooks/useSnapshots";
 import { useVariableAssets } from "@/features/variableAssets/useVariableAssets";
+import { useFxRates } from "@/lib/fx";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import RadarTable from "@/components/radar/RadarTable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -113,12 +115,24 @@ function extractTickersFromText(text: string): string[] {
   return results;
 }
 
+function canonicalSourceKey(rawSource: string): string {
+  const low = (rawSource || "").toLowerCase().trim();
+  if (low.includes("binance")) return "binance";
+  if (low.includes("coinbase")) return "coinbase";
+  if (low.includes("mercado") || low === "bitcoin") return "mercado_bitcoin";
+  if (low.includes("bybit")) return "bybit";
+  if (low.includes("avenue")) return "avenue";
+  return low;
+}
+
 const RadarAssimetria = () => {
   const [activeTab, setActiveTab] = useState("big_techs");
   const [showAll, setShowAll] = useState(false);
 
   const { data: monthlySnapshots = [] } = useSnapshots();
   const { positions: variablePositions = [] } = useVariableAssets();
+  const { data: fxRates } = useFxRates();
+  const liveUsdBrl = fxRates?.USD && fxRates.USD > 0 ? fxRates.USD : FALLBACK_USD_BRL;
 
   // Extract structured position metadata ONLY from latest snapshot (Avenue-Dolar, Bybit) and active connected APIs (Binance, Bitcoin)
   const userPortfolioPositions = useMemo(() => {
@@ -176,7 +190,7 @@ const RadarAssimetria = () => {
 
       const qty = Number(pos.quantity) || 0;
       const valBRL = Number(pos.currentValue) || 0;
-      const fx = 5.0740;
+      const fx = liveUsdBrl;
 
       if (valBRL < 10 && qty <= 0) return;
 
@@ -193,13 +207,14 @@ const RadarAssimetria = () => {
       }
 
       const src = pos.broker || pos.provider || "Conectado";
+      const srcKey = canonicalSourceKey(src);
       const existing = map.get(norm);
       if (existing) {
-        if (!existing.sourceSet.has(src)) {
+        if (!existing.sourceSet.has(srcKey)) {
           existing.quantity += qty;
           existing.currentValueBRL += valBRL;
           existing.appliedAmountBRL += appBRL;
-          existing.sourceSet.add(src);
+          existing.sourceSet.add(srcKey);
         }
         if (currP) existing.currentPrice = currP;
         if (avgP) existing.averagePrice = avgP;
@@ -211,7 +226,7 @@ const RadarAssimetria = () => {
           appliedAmountBRL: appBRL,
           currentPrice: currP,
           averagePrice: avgP,
-          sourceSet: new Set([src]),
+          sourceSet: new Set([srcKey]),
         });
       }
     });
@@ -238,14 +253,15 @@ const RadarAssimetria = () => {
             if (valBRL < 10 && qty <= 0) return;
 
             const src = inv.name || "Snapshot";
+            const srcKey = canonicalSourceKey(src);
             const existing = map.get(norm);
 
             if (existing) {
-              if (!existing.sourceSet.has(src)) {
+              if (!existing.sourceSet.has(srcKey)) {
                 existing.quantity += qty;
                 existing.currentValueBRL += valBRL;
                 existing.appliedAmountBRL += appBRL;
-                existing.sourceSet.add(src);
+                existing.sourceSet.add(srcKey);
               }
               if (currP) existing.currentPrice = currP;
               if (avgP) existing.averagePrice = avgP;
@@ -257,7 +273,7 @@ const RadarAssimetria = () => {
                 appliedAmountBRL: appBRL,
                 currentPrice: currP,
                 averagePrice: avgP,
-                sourceSet: new Set([src]),
+                sourceSet: new Set([srcKey]),
               });
             }
           });
@@ -377,7 +393,7 @@ const RadarAssimetria = () => {
     });
 
     return list;
-  }, [monthlySnapshots, variablePositions]);
+  }, [monthlySnapshots, variablePositions, liveUsdBrl]);
 
   const userPortfolioTickers = useMemo(
     () => userPortfolioPositions.map((p) => p.ticker),

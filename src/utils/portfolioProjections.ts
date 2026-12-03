@@ -1,5 +1,6 @@
 import type { MonthlySnapshot } from "@/data/investments";
 import { CANONICAL_INVESTMENT_RULES } from "@/config/investmentRegistry";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 function inferIncomeType(name: string): "fixed" | "variable" {
   const n = (name || "").toLowerCase();
@@ -124,7 +125,7 @@ export function calculateVariablePeakProjection(
         const sym = (p.symbol || p.name || "").toUpperCase().trim();
         if (!sym || sym === "USDT" || sym === "USDC") return;
 
-        const fx = p.fxRate || (p.currency === "USD" ? 5.45 : 1);
+        const fx = p.fxRate || (p.currency === "USD" ? FALLBACK_USD_BRL : 1);
         const valBRL = p.currentValueBRL ?? p.currentValue * fx;
         if (valBRL > 0) {
           const prev = currentActiveAssets.get(sym) || 0;
@@ -135,7 +136,7 @@ export function calculateVariablePeakProjection(
       const isVariable = inv.incomeType === "variable" || inferIncomeType(inv.name) === "variable";
       if (isVariable) {
         const key = inv.name.trim();
-        const valBRL = inv.valueBRL ?? (inv.currency === "USD" ? inv.value * 5.45 : inv.value);
+        const valBRL = inv.valueBRL ?? (inv.currency === "USD" ? inv.value * FALLBACK_USD_BRL : inv.value);
         if (valBRL > 0) {
           const prev = currentActiveAssets.get(key) || 0;
           currentActiveAssets.set(key, prev + valBRL);
@@ -160,7 +161,7 @@ export function calculateVariablePeakProjection(
           const sym = (p.symbol || p.name || "").toUpperCase().trim();
           if (!currentActiveAssets.has(sym)) return;
 
-          const fx = p.fxRate || (p.currency === "USD" ? 5.45 : 1);
+          const fx = p.fxRate || (p.currency === "USD" ? FALLBACK_USD_BRL : 1);
           const valBRL = p.currentValueBRL ?? p.currentValue * fx;
           const list = assetHistoryMap.get(sym) || [];
           list.push(valBRL);
@@ -169,7 +170,7 @@ export function calculateVariablePeakProjection(
       } else {
         const key = inv.name.trim();
         if (currentActiveAssets.has(key)) {
-          const valBRL = inv.valueBRL ?? (inv.currency === "USD" ? inv.value * 5.45 : inv.value);
+          const valBRL = inv.valueBRL ?? (inv.currency === "USD" ? inv.value * FALLBACK_USD_BRL : inv.value);
           const list = assetHistoryMap.get(key) || [];
           list.push(valBRL);
           assetHistoryMap.set(key, list);

@@ -1,5 +1,6 @@
 import type { CryptoDisposal, CryptoTrade } from "./types";
 import { getBrokerRegime } from "./cryptoOrderNormalizer";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export function isAlienationOperation(trade: CryptoTrade): boolean {
   // Purchases (BUY), Internal Transfers, Deposits, Withdrawals are NOT alienations
@@ -18,7 +19,7 @@ export function isAlienationOperation(trade: CryptoTrade): boolean {
 export function buildDisposalFromTrade(
   trade: CryptoTrade,
   allocatedCostBRL: number,
-  defaultFxRateBRL = 5.0740
+  defaultFxRateBRL = FALLBACK_USD_BRL
 ): CryptoDisposal {
   const fx = trade.fxRateBRL || defaultFxRateBRL;
   const grossProceedsUSD = trade.grossValue;

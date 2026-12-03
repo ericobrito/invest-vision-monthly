@@ -6,6 +6,7 @@ import intelligentPlanEngine, {
   DEFAULT_PLAN_CONFIG,
   type StockPositionInput,
 } from "@/features/intelligentPlan/intelligentPlanEngine";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import intelligentPlanSimulator from "@/features/intelligentPlan/intelligentPlanSimulator";
 import IntelligentPlanConfigDialog from "@/components/intelligentPlan/IntelligentPlanConfigDialog";
 import CapitalChainTracker from "@/components/intelligentPlan/CapitalChainTracker";
@@ -265,7 +266,7 @@ export default function IntelligentPlan() {
           const nativeCurrent = existing.quantity * existing.currentPrice + item.quantity * item.currentPrice;
           avgPrice = totalQuantity > 0 ? nativeApplied / totalQuantity : existing.averagePrice;
           currPrice = totalQuantity > 0 ? nativeCurrent / totalQuantity : existing.currentPrice;
-          fxRate = nativeCurrent > 0 ? totalValueBRL / nativeCurrent : (existing.fxRate || 5.45);
+          fxRate = nativeCurrent > 0 ? totalValueBRL / nativeCurrent : (existing.fxRate || FALLBACK_USD_BRL);
         }
 
         const purchaseDate = existing.purchaseDate || item.purchaseDate;

@@ -1,4 +1,11 @@
 import { supabase } from "@/integrations/supabase/client";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
+import { CurrencyService } from "@/lib/fx";
+
+const CRYPTO_SYMBOLS = new Set([
+  "BTC", "ETH", "SOL", "BNB", "ADA", "XRP", "DOGE", "LINK",
+  "AVAX", "DOT", "MATIC", "POL", "LTC", "UNI", "NEAR", "APT", "SUI",
+]);
 
 const FIREBASE_FUNCTION_URL = import.meta.env.VITE_FIREBASE_FUNCTION_URL || "";
 
@@ -93,6 +100,19 @@ export class MarketDataService {
       console.error("Fallback error fetching USD-BRL:", e);
     }
 
+    if (!Number.isFinite(usdbrl) || usdbrl <= 0) {
+      try {
+        const backupFx = await CurrencyService.getUsdBrl();
+        if (Number.isFinite(backupFx) && backupFx > 0) {
+          usdbrl = backupFx;
+        }
+      } catch {}
+    }
+
+    if (!Number.isFinite(usdbrl) || usdbrl <= 0) {
+      usdbrl = FALLBACK_USD_BRL;
+    }
+
     // Fetch quotes sequentially/in parallel using Supabase edge function with CORS proxy direct fallback
     if (symbols.length > 0) {
       await Promise.all(
@@ -103,8 +123,7 @@ export class MarketDataService {
             return;
           }
 
-          const cryptoList = ["BTC", "ETH", "SOL", "BNB", "ADA", "XRP", "DOGE", "LINK", "AVAX", "DOT"];
-          if (cryptoList.includes(sym)) {
+          if (CRYPTO_SYMBOLS.has(sym)) {
             try {
               const bRes = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${sym}USDT`);
               if (bRes.ok) {
@@ -137,8 +156,9 @@ export class MarketDataService {
           }
           try {
             const normSymbol = this.normalizeYahooSymbol(symbol);
+            const isCrypto = CRYPTO_SYMBOLS.has(sym) || normSymbol.endsWith("-USD");
             const { data, error } = await supabase.functions.invoke("asset-quote", {
-              body: { action: "quote", symbol: normSymbol, provider: "yahoo" },
+              body: { action: "quote", symbol: normSymbol, provider: "yahoo", type: isCrypto ? "crypto" : "stock" },
             });
             if (error) throw error;
             const price = Number(data?.result?.price);
@@ -196,12 +216,22 @@ export class MarketDataService {
       return { price: 1.0, currency: "USD", name: sym === "USDT" ? "Tether USD" : "USD Coin" };
     }
 
-    if (["BTC", "ETH", "SOL", "BNB", "ADA", "XRP", "DOGE"].includes(sym)) {
+    if (CRYPTO_SYMBOLS.has(sym)) {
       try {
         const bRes = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${sym}USDT`);
         if (bRes.ok) {
           const bData = await bRes.json();
           const p = Number(bData?.price);
+          if (Number.isFinite(p) && p > 0) {
+            return { price: p, currency: "USD", name: sym };
+          }
+        }
+      } catch {}
+      try {
+        const cRes = await fetch(`https://api.coinbase.com/v2/prices/${sym}-USD/spot`);
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          const p = Number(cData?.data?.amount);
           if (Number.isFinite(p) && p > 0) {
             return { price: p, currency: "USD", name: sym };
           }
@@ -235,8 +265,9 @@ export class MarketDataService {
     // Try the Supabase edge function (for brapi, coingecko, or as fallback for auto)
     try {
       const normSymbol = (prov === "yahoo" || prov === "auto") ? this.normalizeYahooSymbol(sym) : sym;
+      const isCrypto = CRYPTO_SYMBOLS.has(sym) || normSymbol.endsWith("-USD");
       const { data, error } = await supabase.functions.invoke("asset-quote", {
-        body: { action: "quote", symbol: normSymbol, provider },
+        body: { action: "quote", symbol: normSymbol, provider, type: isCrypto ? "crypto" : "stock" },
       });
       if (error) throw error;
       const result = data?.result;
@@ -381,31 +412,68 @@ export class MarketDataService {
 
     await Promise.all(
       uniqueSymbols.map(async (symbol) => {
-        try {
-          const yahooSymbol = this.normalizeYahooSymbol(symbol);
-          const targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=max`;
-          const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
-          const res = await fetch(proxyUrl);
-          if (res.ok) {
-            const json = await res.json();
-            const result = json?.chart?.result?.[0];
-            const meta = result?.meta;
-            if (meta && meta.regularMarketPrice) {
-              const currentPrice = Number(meta.regularMarketPrice) || 0;
-              const fiftyTwoWeekHigh = Number(meta.fiftyTwoWeekHigh) || 0;
-              const highs: (number | null)[] = result?.indicators?.quote?.[0]?.high || [];
-              let maxChartHigh = 0;
-              for (const h of highs) {
-                if (h && h > maxChartHigh) maxChartHigh = h;
+        const upperSym = symbol.toUpperCase();
+        const yahooSymbol = this.normalizeYahooSymbol(symbol);
+        const knownAth = knownAthMap[upperSym] || knownAthMap[yahooSymbol.toUpperCase()] || 0;
+
+        if (CRYPTO_SYMBOLS.has(upperSym) || upperSym === "USDT" || upperSym === "USDC") {
+          const spot = upperSym === "USDT" || upperSym === "USDC" ? 1.0 : await this.getQuote(upperSym);
+          if (spot > 0) {
+            quotes[upperSym] = {
+              currentPrice: spot,
+              peakPrice: Math.max(spot, knownAth),
+              currency: "USD",
+            };
+            return;
+          }
+        }
+
+        const targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=max`;
+        const proxies = [
+          `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+          `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+        ];
+        for (const proxyUrl of proxies) {
+          try {
+            const res = await fetch(proxyUrl);
+            if (res.ok) {
+              const json = await res.json();
+              const result = json?.chart?.result?.[0];
+              const meta = result?.meta;
+              if (meta && meta.regularMarketPrice) {
+                const currentPrice = Number(meta.regularMarketPrice) || 0;
+                const fiftyTwoWeekHigh = Number(meta.fiftyTwoWeekHigh) || 0;
+                const highs: (number | null)[] = result?.indicators?.quote?.[0]?.high || [];
+                let maxChartHigh = 0;
+                for (const h of highs) {
+                  if (h && h > maxChartHigh) maxChartHigh = h;
+                }
+                const peakPrice = Math.max(currentPrice, fiftyTwoWeekHigh, maxChartHigh, knownAth);
+                quotes[upperSym] = {
+                  currentPrice,
+                  peakPrice,
+                  currency: meta.currency || "USD",
+                };
+                return;
               }
-              const knownAth = knownAthMap[symbol.toUpperCase()] || knownAthMap[yahooSymbol.toUpperCase()] || 0;
-              const peakPrice = Math.max(currentPrice, fiftyTwoWeekHigh, maxChartHigh, knownAth);
-              quotes[symbol.toUpperCase()] = {
-                currentPrice,
-                peakPrice,
-                currency: meta.currency || "USD",
-              };
             }
+          } catch (err) {
+            console.warn(`Peak proxy fallback failed for ${symbol}:`, err);
+          }
+        }
+
+        try {
+          const isCrypto = CRYPTO_SYMBOLS.has(upperSym) || yahooSymbol.endsWith("-USD");
+          const { data, error } = await supabase.functions.invoke("asset-quote", {
+            body: { action: "quote", symbol: yahooSymbol, provider: "yahoo", type: isCrypto ? "crypto" : "stock" },
+          });
+          const p = Number(data?.result?.price);
+          if (!error && Number.isFinite(p) && p > 0) {
+            quotes[upperSym] = {
+              currentPrice: p,
+              peakPrice: Math.max(p, knownAth),
+              currency: data?.result?.currency || "USD",
+            };
           }
         } catch (err) {
           console.warn(`Failed to fetch dynamic peak quote for ${symbol}:`, err);

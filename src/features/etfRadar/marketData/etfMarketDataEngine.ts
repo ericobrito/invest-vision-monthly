@@ -1,46 +1,36 @@
 import type { ETFMetrics } from "../types";
 import { ETF_UNIVERSE } from "../universe/etfUniverseData";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
+import { CurrencyService } from "@/lib/fx";
 
 export class ETFMarketDataEngine {
   private cache: Map<string, { timestamp: number; data: ETFMetrics }> = new Map();
   private cacheTtlMs = 10 * 60 * 1000; // 10 minutes cache
-  private defaultFxRateBRL = 5.45;
+  private defaultFxRateBRL = FALLBACK_USD_BRL;
   private cachedFxRate: number | null = null;
   private fxFetchedTimestamp = 0;
 
   public async getFxRateBRL(): Promise<number> {
-    if (this.cachedFxRate && Date.now() - this.fxFetchedTimestamp < 30 * 60 * 1000) {
+    if (this.cachedFxRate && Date.now() - this.fxFetchedTimestamp < 5 * 60 * 1000) {
       return this.cachedFxRate;
     }
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 800); // 800ms strict timeout
-
-      const res = await fetch("https://query1.finance.yahoo.com/v8/finance/chart/BRL=X?interval=1d&range=1d", {
-        signal: controller.signal,
-      }).catch(() => null);
-
-      clearTimeout(timeoutId);
-
-      if (res && res.ok) {
-        const json = await res.json();
-        const price = json?.chart?.result?.[0]?.meta?.regularMarketPrice;
-        if (typeof price === "number" && price > 3 && price < 10) {
-          this.cachedFxRate = price;
-          this.fxFetchedTimestamp = Date.now();
-          return price;
-        }
+      const rate = await CurrencyService.getUsdBrl();
+      if (Number.isFinite(rate) && rate > 3 && rate < 12) {
+        this.cachedFxRate = rate;
+        this.fxFetchedTimestamp = Date.now();
+        return rate;
       }
     } catch {
-      // Silently fall back to default
+      // Silently fall back to centralized default
     }
 
     this.cachedFxRate = this.defaultFxRateBRL;
     return this.defaultFxRateBRL;
   }
 
-  public getAllMetricsSync(fxRate: number = 5.45): ETFMetrics[] {
+  public getAllMetricsSync(fxRate: number = FALLBACK_USD_BRL): ETFMetrics[] {
     return ETF_UNIVERSE.map((item) => this.calculateMockDeterministicMetrics(item.ticker, fxRate));
   }
 

@@ -1,4 +1,5 @@
 import type { CryptoTrade } from "./types";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export interface AutomatedTradingCluster {
   asset: string;
@@ -14,7 +15,7 @@ export interface AutomatedTradingCluster {
 
 export function detectAutomatedTradingClusters(
   trades: CryptoTrade[],
-  defaultFxRateBRL = 5.0740
+  defaultFxRateBRL = FALLBACK_USD_BRL
 ): AutomatedTradingCluster[] {
   const clusters: AutomatedTradingCluster[] = [];
   const sellTrades = trades.filter((t) => t.side === "SELL" || t.transactionType === "SWAP");

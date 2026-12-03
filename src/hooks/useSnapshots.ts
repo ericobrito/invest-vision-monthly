@@ -1635,15 +1635,30 @@ export async function propagateConnectionValues(connectionId: string) {
         .eq("id", connectionId)
         .maybeSingle();
 
-      const provider = conn?.provider || "";
-      const label = conn?.label || "";
+      const provider = (conn?.provider || "").trim();
+      const label = (conn?.label || "").trim();
 
-      const { data: matchByName } = await supabase
-        .from("investments")
-        .select("id, name, region, currency, value, connection_id")
-        .eq("snapshot_id", latestSnap.id)
-        .or(`name.ilike.%${provider}%,name.ilike.%${label}%`)
-        .maybeSingle();
+      const orFilters: string[] = [];
+      if (provider) {
+        orFilters.push(`name.ilike.%${provider}%`);
+        if (provider.includes("_")) {
+          orFilters.push(`name.ilike.%${provider.replace(/_/g, " ")}%`);
+        }
+      }
+      if (label.length > 1) {
+        orFilters.push(`name.ilike.%${label}%`);
+      }
+
+      const matchQuery = orFilters.length > 0
+        ? await supabase
+            .from("investments")
+            .select("id, name, region, currency, value, connection_id")
+            .eq("snapshot_id", latestSnap.id)
+            .or(orFilters.join(","))
+            .limit(1)
+            .maybeSingle()
+        : { data: null };
+      const matchByName = matchQuery.data;
 
       if (matchByName) {
         invRow = matchByName;

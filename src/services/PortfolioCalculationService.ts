@@ -16,6 +16,8 @@
  * normalized inputs so it stays deterministic and side-effect free.
  */
 
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
+
 export interface PositionMetrics {
   investedValue: number;
   currentValue: number;
@@ -104,7 +106,7 @@ class PortfolioCalculationService {
       p.symbol,
     );
     const curUpper = (p.currency || "BRL").toUpperCase();
-    const defaultRate = curUpper === "USD" ? 5.45 : 1;
+    const defaultRate = curUpper === "USD" ? FALLBACK_USD_BRL : 1;
     const rate = safe(p.fxRate) > 0 ? Number(p.fxRate) : defaultRate;
     const investedValue = p.appliedAmountBRL != null && p.appliedAmountBRL > 0
       ? Number(p.appliedAmountBRL)

@@ -87,7 +87,8 @@ export class ETFBacktestEngine {
     initialCapitalUSD: number = 10000,
     rebalanceFreq: RebalanceFrequency = "ANNUAL",
     startYear: number = 2016,
-    endYear: number = 2025
+    endYear: number = 2025,
+    fxRateBRL: number = 5.494
   ): BacktestSummaryResult {
     const historicalNotes: string[] = [];
     
@@ -105,7 +106,7 @@ export class ETFBacktestEngine {
     });
 
     let currentValUSD = initialCapitalUSD;
-    let currentValBRL = initialCapitalUSD * 5.45;
+    let currentValBRL = initialCapitalUSD * fxRateBRL;
     const yearlyDetails: BacktestYearlyResult[] = [];
 
     const yearsCount = endYear - startYear + 1;
@@ -149,7 +150,7 @@ export class ETFBacktestEngine {
 
     // Summary calculations
     const totalReturnPctUSD = ((currentValUSD - initialCapitalUSD) / initialCapitalUSD) * 100;
-    const totalReturnPctBRL = ((currentValBRL - (initialCapitalUSD * 5.45)) / (initialCapitalUSD * 5.45)) * 100;
+    const totalReturnPctBRL = ((currentValBRL - (initialCapitalUSD * fxRateBRL)) / (initialCapitalUSD * fxRateBRL)) * 100;
     const cagrPct = (Math.pow(currentValUSD / initialCapitalUSD, 1 / yearsCount) - 1) * 100;
 
     // Volatility calculation

@@ -234,6 +234,8 @@ export class ExchangeOrdersSyncService {
       } catch {
         // fallback already set
       }
+      cryptoAccountingEngine.setFxRate(liveUsdBrl);
+      ordersConsolidatorEngine.setLiveUsdBrl(liveUsdBrl);
 
       // Respect user deletions
       const deletedOrderIds = new Set<string>();

@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
+import { MarketDataService } from "@/services/MarketDataService";
 
 export interface RadarStock {
   ticker: string;
@@ -82,6 +84,32 @@ const knownAthDateMap: Record<string, string> = {
 async function fetchChartData(symbol: string): Promise<any> {
   const upper = symbol.toUpperCase().trim();
   const cleanSym = upper.replace("-USD", "");
+
+  // Direct Binance klines for crypto assets (no CORS proxy required, returns up to 500 daily candles)
+  if (CRYPTO_SET.has(cleanSym) && cleanSym !== "USDT" && cleanSym !== "USDC") {
+    try {
+      const kRes = await fetch(`https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}USDT&interval=1d&limit=500`);
+      if (kRes.ok) {
+        const klines = await kRes.json();
+        if (Array.isArray(klines) && klines.length > 0) {
+          const timestamps = klines.map((k: any) => Math.floor(Number(k[0]) / 1000));
+          const highs = klines.map((k: any) => Number(k[2]));
+          const closes = klines.map((k: any) => Number(k[4]));
+          const volumes = klines.map((k: any) => Number(k[5]));
+          const lastPrice = closes[closes.length - 1];
+          if (Number.isFinite(lastPrice) && lastPrice > 0) {
+            return {
+              meta: { symbol: cleanSym, regularMarketPrice: lastPrice, currency: "USD" },
+              timestamp: timestamps,
+              indicators: { quote: [{ close: closes, high: highs, volume: volumes }] },
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`Binance klines fetch failed for ${cleanSym}:`, err);
+    }
+  }
 
   const trySymbols: string[] = [];
   if (CRYPTO_SET.has(cleanSym)) {
@@ -333,7 +361,7 @@ function analyzeStockData(chart: any, sp500Return12m: number, userMeta?: UserPos
   };
 }
 
-function buildStockDataFromMeta(userMeta: UserPositionMeta, sp500Return12m: number): RadarStock {
+function buildStockDataFromMeta(userMeta: UserPositionMeta, sp500Return12m: number, usdBrl: number = FALLBACK_USD_BRL): RadarStock {
   let normTicker = userMeta.ticker.toUpperCase().replace(".", "-");
   if (normTicker.endsWith("-USD")) normTicker = normTicker.replace("-USD", "");
   
@@ -367,7 +395,8 @@ function buildStockDataFromMeta(userMeta: UserPositionMeta, sp500Return12m: numb
     "RGTI": 58.15,
   };
 
-  const currentPrice = userMeta.currentPrice || knownPriceMap[normTicker] || (userMeta.quantity > 0 && userMeta.currentValueBRL > 0 ? (userMeta.currentValueBRL / (userMeta.quantity * 5.074)) : 100);
+  const effectiveFx = usdBrl > 0 ? usdBrl : FALLBACK_USD_BRL;
+  const currentPrice = userMeta.currentPrice || knownPriceMap[normTicker] || (userMeta.quantity > 0 && userMeta.currentValueBRL > 0 ? (userMeta.currentValueBRL / (userMeta.quantity * effectiveFx)) : 100);
   const knownAth = knownAthMap[normTicker] || 0;
   const userAvgPrice = userMeta.averagePrice || 0;
   let ath = Math.max(currentPrice, knownAth, userAvgPrice);
@@ -429,7 +458,11 @@ async function fetchRadar(tab: string, customTickers?: string[], userPositionsMe
     }
 
     try {
-      const sp500Chart = await fetchChartData('^GSPC');
+      const [sp500Chart, liveUsdBrl] = await Promise.all([
+        fetchChartData('^GSPC'),
+        MarketDataService.getUsdBrl().catch(() => FALLBACK_USD_BRL),
+      ]);
+      const effectiveFx = liveUsdBrl > 0 ? liveUsdBrl : FALLBACK_USD_BRL;
       let sp500Return12m = 0.15;
       if (sp500Chart) {
         const spCloses = (sp500Chart.indicators?.quote?.[0]?.close || []).filter((c: any) => c != null && c > 0);
@@ -460,7 +493,7 @@ async function fetchRadar(tab: string, customTickers?: string[], userPositionsMe
             analysis = analyzeStockData(chart, sp500Return12m, meta);
           }
           if (!analysis && meta) {
-            analysis = buildStockDataFromMeta(meta, sp500Return12m);
+            analysis = buildStockDataFromMeta(meta, sp500Return12m, effectiveFx);
           }
 
           if (analysis && analysis.currentPrice > 0 && analysis.ath > 0) {

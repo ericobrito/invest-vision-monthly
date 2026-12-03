@@ -1,9 +1,10 @@
 import type { CryptoPositionStock, CryptoReconciliationResult, CryptoTrade } from "./types";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export function reconcileCryptoAccounting(
   trades: CryptoTrade[],
   stocks: CryptoPositionStock[],
-  defaultFxRateBRL = 5.0740,
+  defaultFxRateBRL = FALLBACK_USD_BRL,
   portfolioPositions?: Array<{ asset: string; quantity: number; averagePriceUSD?: number }>
 ): CryptoReconciliationResult {
   const issues: CryptoReconciliationResult["issues"] = [];

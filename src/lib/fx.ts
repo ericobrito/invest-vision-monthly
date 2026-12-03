@@ -9,6 +9,7 @@
  * Rates are cached in localStorage for 1 hour.
  */
 import { useQuery } from "@tanstack/react-query";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export type SupportedCurrency = "BRL" | "USD" | "EUR" | "GBP";
 
@@ -115,15 +116,22 @@ export async function fetchFxRatesToBRL(): Promise<FxRates> {
   );
 
   console.log("[fx] rates fetched", rates);
-  writeCache(rates);
+  if (rates.USD) {
+    writeCache(rates);
+  }
   return rates;
 }
 
-/** Return units of BRL per 1 unit of given currency. Returns 1 only for BRL; NaN if missing. */
+/** Return units of BRL per 1 unit of given currency. Falls back cleanly for USD instead of 1. */
 export function getFxRate(currency: string | undefined, rates: FxRates | undefined): number {
   if (!currency || currency === "BRL") return 1;
-  const r = rates?.[currency.toUpperCase()];
+  const upper = currency.toUpperCase();
+  const r = rates?.[upper];
   if (Number.isFinite(r) && (r as number) > 0) return r as number;
+  if (upper === "USD") {
+    console.warn(`[fx] missing USD rate, falling back to ${FALLBACK_USD_BRL}`);
+    return FALLBACK_USD_BRL;
+  }
   console.warn(`[fx] missing rate for ${currency}, returning 1 (will skew totals)`);
   return 1;
 }

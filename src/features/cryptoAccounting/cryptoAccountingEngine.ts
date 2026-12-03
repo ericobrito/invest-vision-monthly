@@ -18,6 +18,7 @@ import { CryptoTaxEngine } from "./cryptoTaxEngine";
 import { generateCryptoTaxAlerts } from "./cryptoAlertEngine";
 import { detectAutomatedTradingClusters } from "./automatedTradingDetector";
 import { reconcileCryptoAccounting } from "./cryptoReconciliationEngine";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 const STORAGE_KEY = "invest_vision_crypto_accounting_trades_v2";
 
@@ -25,14 +26,21 @@ export class CryptoAccountingEngine {
   private trades: CryptoTrade[] = [];
   private costBasisEngine: CryptoCostBasisEngine;
   private taxEngine: CryptoTaxEngine;
-  private defaultFxRateBRL = 5.0740;
+  private defaultFxRateBRL = FALLBACK_USD_BRL;
 
-  constructor(defaultFxRateBRL = 5.0740) {
+  constructor(defaultFxRateBRL = FALLBACK_USD_BRL) {
     this.defaultFxRateBRL = defaultFxRateBRL;
     this.costBasisEngine = new CryptoCostBasisEngine(defaultFxRateBRL);
     this.taxEngine = new CryptoTaxEngine();
 
     this.loadTrades();
+  }
+
+  public setFxRate(fxRateBRL: number) {
+    if (Number.isFinite(fxRateBRL) && fxRateBRL > 0) {
+      this.defaultFxRateBRL = fxRateBRL;
+      this.costBasisEngine.setFxRate(fxRateBRL);
+    }
   }
 
   public getTaxRuleVersion() {

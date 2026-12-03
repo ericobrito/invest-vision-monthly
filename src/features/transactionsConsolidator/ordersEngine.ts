@@ -1,22 +1,24 @@
 import type { AssetAveragePriceSummary, ConsolidatedOrder, OrderFilterState, TaxEstimationItem, YearTaxSummary } from "./types";
 import { initialHistoricalOrders } from "./defaultOrdersData";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 const STORAGE_KEY = "invest_vision_consolidated_orders_v2";
 
 export class OrdersConsolidatorEngine {
   private orders: ConsolidatedOrder[] = [];
+  private liveUsdBrl: number = FALLBACK_USD_BRL;
   private liveQuotes: Record<string, { currentPriceUSD: number; fxRate: number }> = {
-    "TSLA": { currentPriceUSD: 379.74, fxRate: 5.7838 },
-    "META": { currentPriceUSD: 626.41, fxRate: 5.7838 },
-    "BRK-B": { currentPriceUSD: 592.85, fxRate: 5.7838 },
-    "BRK.B": { currentPriceUSD: 592.85, fxRate: 5.7838 },
-    "GOOGL": { currentPriceUSD: 283.72, fxRate: 5.7838 },
-    "AMD": { currentPriceUSD: 504.28, fxRate: 5.7838 },
-    "IONQ": { currentPriceUSD: 42.54, fxRate: 5.7838 },
-    "RGTI": { currentPriceUSD: 16.01, fxRate: 5.7838 },
-    "BTC": { currentPriceUSD: 78243.14, fxRate: 5.0740 },
-    "ETH": { currentPriceUSD: 2465.48, fxRate: 5.0740 },
-    "USDT": { currentPriceUSD: 1.00, fxRate: 5.0740 },
+    "TSLA": { currentPriceUSD: 379.74, fxRate: FALLBACK_USD_BRL },
+    "META": { currentPriceUSD: 626.41, fxRate: FALLBACK_USD_BRL },
+    "BRK-B": { currentPriceUSD: 592.85, fxRate: FALLBACK_USD_BRL },
+    "BRK.B": { currentPriceUSD: 592.85, fxRate: FALLBACK_USD_BRL },
+    "GOOGL": { currentPriceUSD: 283.72, fxRate: FALLBACK_USD_BRL },
+    "AMD": { currentPriceUSD: 504.28, fxRate: FALLBACK_USD_BRL },
+    "IONQ": { currentPriceUSD: 42.54, fxRate: FALLBACK_USD_BRL },
+    "RGTI": { currentPriceUSD: 16.01, fxRate: FALLBACK_USD_BRL },
+    "BTC": { currentPriceUSD: 78243.14, fxRate: FALLBACK_USD_BRL },
+    "ETH": { currentPriceUSD: 2465.48, fxRate: FALLBACK_USD_BRL },
+    "USDT": { currentPriceUSD: 1.00, fxRate: FALLBACK_USD_BRL },
   };
 
   constructor() {
@@ -25,6 +27,12 @@ export class OrdersConsolidatorEngine {
 
   public setLiveQuotes(quotes: Record<string, { currentPriceUSD: number; fxRate: number }>) {
     this.liveQuotes = { ...this.liveQuotes, ...quotes };
+  }
+
+  public setLiveUsdBrl(usdBrl: number) {
+    if (Number.isFinite(usdBrl) && usdBrl > 0) {
+      this.liveUsdBrl = usdBrl;
+    }
   }
 
   public getOrders(): ConsolidatedOrder[] {
@@ -155,7 +163,7 @@ export class OrdersConsolidatorEngine {
         totalCostBRL: 0,
       };
 
-      const fx = order.fxRate > 0 ? order.fxRate : 5.0740;
+      const fx = order.fxRate > 0 ? order.fxRate : this.liveUsdBrl;
       const unitUSD = order.unitPriceUSD != null ? order.unitPriceUSD : order.unitPriceBRL / fx;
       const feeUSD = order.feeUSD != null ? order.feeUSD : order.feeBRL / fx;
       const feeBRL = order.feeBRL != null ? order.feeBRL : (order.feeUSD ? order.feeUSD * fx : 0);
@@ -253,7 +261,7 @@ export class OrdersConsolidatorEngine {
       if (new Date(order.dateTime) < new Date(item.firstOrderDate)) item.firstOrderDate = order.dateTime;
       if (new Date(order.dateTime) > new Date(item.lastOrderDate)) item.lastOrderDate = order.dateTime;
 
-      const fx = order.fxRate > 0 ? order.fxRate : 5.0740;
+      const fx = order.fxRate > 0 ? order.fxRate : this.liveUsdBrl;
       const unitUSD = order.unitPriceUSD != null ? order.unitPriceUSD : order.unitPriceBRL / fx;
       const feeUSD = order.feeUSD != null ? order.feeUSD : order.feeBRL / fx;
       const feeBRL = order.feeBRL != null ? order.feeBRL : (order.feeUSD ? order.feeUSD * fx : 0);
@@ -279,13 +287,18 @@ export class OrdersConsolidatorEngine {
     const summaries: AssetAveragePriceSummary[] = [];
 
     map.forEach((item, tickerKey) => {
-      const quote = this.liveQuotes[tickerKey] || this.liveQuotes[item.ticker] || { currentPriceUSD: 0, fxRate: 5.7838 };
+      const quote = this.liveQuotes[tickerKey] || this.liveQuotes[item.ticker] || { currentPriceUSD: 0, fxRate: this.liveUsdBrl };
       const avgPriceUSD = item.totalQuantity > 0 ? item.totalCostUSD / item.totalQuantity : undefined;
       const avgPriceBRL = item.totalQuantity > 0 ? item.totalCostBRL / item.totalQuantity : 0;
 
-      const currentPriceUSD = quote.currentPriceUSD > 0 ? quote.currentPriceUSD : avgPriceUSD;
-      const fx = quote.fxRate > 0 ? quote.fxRate : 5.0740;
-      const currentPriceBRL = currentPriceUSD ? currentPriceUSD * fx : avgPriceBRL;
+      const isBrlAsset = item.category === "stocks_br" || tickerKey.endsWith(".SA");
+      const currentPriceUSD = isBrlAsset
+        ? undefined
+        : (quote.currentPriceUSD > 0 ? quote.currentPriceUSD : avgPriceUSD);
+      const fx = isBrlAsset ? 1 : (quote.fxRate > 0 ? quote.fxRate : this.liveUsdBrl);
+      const currentPriceBRL = isBrlAsset
+        ? (quote.currentPriceUSD > 0 ? quote.currentPriceUSD : avgPriceBRL)
+        : (currentPriceUSD ? currentPriceUSD * fx : avgPriceBRL);
 
       const currentValueBRL = item.totalQuantity * currentPriceBRL;
       const totalInvestedBRL = item.totalCostBRL;

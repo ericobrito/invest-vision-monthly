@@ -1,4 +1,5 @@
 import type { CryptoTaxAlert, CryptoTaxMonthSummary, CryptoTrade } from "./types";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export function generateCryptoTaxAlerts(
   summary: CryptoTaxMonthSummary,
@@ -73,7 +74,7 @@ export function generateCryptoTaxAlerts(
         month,
         severity: "WARNING",
         title: "⚠️ Alerta de Abatimento de Taxa",
-        message: `A alienação de ${fmtBRL(t.grossValue * (t.fxRateBRL || 5.074))} possui taxa de ${fmtBRL(t.fee * (t.fxRateBRL || 5.074))}. O valor bruto da alienação ultrapassa R$ 35.000. A taxa não deve ser utilizada para artificialmente reduzir o valor bruto para enquadramento na isenção.`,
+        message: `A alienação de ${fmtBRL(t.grossValue * (t.fxRateBRL || FALLBACK_USD_BRL))} possui taxa de ${fmtBRL(t.fee * (t.fxRateBRL || FALLBACK_USD_BRL))}. O valor bruto da alienação ultrapassa R$ 35.000. A taxa não deve ser utilizada para artificialmente reduzir o valor bruto para enquadramento na isenção.`,
         code: "FEE_ARTIFICIAL_DEDUCTION",
         timestamp: now,
       });

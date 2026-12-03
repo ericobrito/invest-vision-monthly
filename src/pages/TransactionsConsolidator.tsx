@@ -51,6 +51,8 @@ import { toast } from "sonner";
 
 import { ordersConsolidatorEngine } from "@/features/transactionsConsolidator/ordersEngine";
 import { CryptoOrdersBridgeService } from "@/services/CryptoOrdersBridgeService";
+import { MarketDataService } from "@/services/MarketDataService";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import type { AssetCategory, ConsolidatedOrder, OrderFilterState, OrderType } from "@/features/transactionsConsolidator/types";
 
 export interface DeclaredAsset {
@@ -84,6 +86,8 @@ export const TransactionsConsolidator = () => {
   const currentSnapshot = monthlyData.length > 0 ? monthlyData[monthlyData.length - 1] : undefined;
 
   const [orders, setOrders] = useState<ConsolidatedOrder[]>(() => ordersConsolidatorEngine.getOrders());
+  const [liveUsdBrl, setLiveUsdBrl] = useState<number>(FALLBACK_USD_BRL);
+  const [quotesVersion, setQuotesVersion] = useState(0);
   const [activeTab, setActiveTab] = useState<"orders" | "assets" | "taxation" | "apis">("orders");
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -177,7 +181,7 @@ export const TransactionsConsolidator = () => {
             currentQuantity: pos.quantity || 0,
             averagePrice: pos.averagePrice,
             currentPrice: pos.currentPrice,
-            fxRate: pos.fxRate || (isUSD ? 5.8069 : 1),
+            fxRate: pos.fxRate || (isUSD ? liveUsdBrl : 1),
           });
         });
       } else {
@@ -208,7 +212,7 @@ export const TransactionsConsolidator = () => {
             currentQuantity: 1,
             currentPrice: inv.value,
             averagePrice: inv.applied || inv.value,
-            fxRate: isUSD ? 5.8069 : 1,
+            fxRate: isUSD ? liveUsdBrl : 1,
           });
         }
       }
@@ -216,23 +220,23 @@ export const TransactionsConsolidator = () => {
 
     if (list.length === 0) {
       return [
-        { id: "Avenue - Dólar::TSLA", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "TSLA", assetName: "Tesla Inc", category: "stocks_us", currency: "USD", currentQuantity: 14.0829, currentPrice: 379.74, averagePrice: 319.69, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::META", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "META", assetName: "Meta Platforms Inc", category: "stocks_us", currency: "USD", currentQuantity: 2.9699, currentPrice: 626.41, averagePrice: 210.52, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::BRK.B", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "BRK.B", assetName: "Berkshire Hathaway Inc Class B", category: "stocks_us", currency: "USD", currentQuantity: 2.5976, currentPrice: 592.85, averagePrice: 229.16, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::GOOGL", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "GOOGL", assetName: "Alphabet Inc Class A", category: "stocks_us", currency: "USD", currentQuantity: 2.958, currentPrice: 283.72, averagePrice: 94.84, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::IONQ", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "IONQ", assetName: "IonQ Inc", category: "stocks_us", currency: "USD", currentQuantity: 5.0822, currentPrice: 42.54, averagePrice: 66.90, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::RGTI", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "RGTI", assetName: "Rigetti Computing Inc", category: "stocks_us", currency: "USD", currentQuantity: 8.0, currentPrice: 16.01, averagePrice: 48.87, fxRate: 5.7838 },
-        { id: "Avenue - Dólar::AMD", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "AMD", assetName: "Advanced Micro Devices Inc", category: "stocks_us", currency: "USD", currentQuantity: 0.1947, currentPrice: 504.28, averagePrice: 196.89, fxRate: 5.7838 },
-        { id: "Binance::BTC", investmentName: "Binance", broker: "Binance", ticker: "BTC", assetName: "Bitcoin", category: "crypto", currency: "USD", currentQuantity: 0.063748, currentPrice: 64882.87, averagePrice: 29882.78, fxRate: 5.8069 },
-        { id: "Binance::ETH", investmentName: "Binance", broker: "Binance", ticker: "ETH", assetName: "Ethereum", category: "crypto", currency: "USD", currentQuantity: 1.476322, currentPrice: 1820.67, averagePrice: 2160.00, fxRate: 5.8069 },
-        { id: "Binance::USDT", investmentName: "Binance", broker: "Binance", ticker: "USDT", assetName: "Tether USD", category: "crypto", currency: "USD", currentQuantity: 2170.73, currentPrice: 1.0, averagePrice: 1.0, fxRate: 5.8069 },
-        { id: "Coinbase::ETH", investmentName: "Coinbase", broker: "Coinbase", ticker: "ETH", assetName: "Ethereum", category: "crypto", currency: "USD", currentQuantity: 0.9197, currentPrice: 1820.67, averagePrice: 2160.00, fxRate: 5.8069 },
-        { id: "Mercado Bitcoin::BTC", investmentName: "Bitcoin - (API Mercado Bitcoin)", broker: "Mercado Bitcoin", ticker: "BTC", assetName: "Bitcoin", category: "crypto", currency: "USD", currentQuantity: 0.014, currentPrice: 64882.87, averagePrice: 29882.78, fxRate: 5.8069 },
+        { id: "Avenue - Dólar::TSLA", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "TSLA", assetName: "Tesla Inc", category: "stocks_us", currency: "USD", currentQuantity: 14.0829, currentPrice: 379.74, averagePrice: 319.69, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::META", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "META", assetName: "Meta Platforms Inc", category: "stocks_us", currency: "USD", currentQuantity: 2.9699, currentPrice: 626.41, averagePrice: 210.52, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::BRK.B", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "BRK.B", assetName: "Berkshire Hathaway Inc Class B", category: "stocks_us", currency: "USD", currentQuantity: 2.5976, currentPrice: 592.85, averagePrice: 229.16, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::GOOGL", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "GOOGL", assetName: "Alphabet Inc Class A", category: "stocks_us", currency: "USD", currentQuantity: 2.958, currentPrice: 283.72, averagePrice: 94.84, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::IONQ", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "IONQ", assetName: "IonQ Inc", category: "stocks_us", currency: "USD", currentQuantity: 5.0822, currentPrice: 42.54, averagePrice: 66.90, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::RGTI", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "RGTI", assetName: "Rigetti Computing Inc", category: "stocks_us", currency: "USD", currentQuantity: 8.0, currentPrice: 16.01, averagePrice: 48.87, fxRate: liveUsdBrl },
+        { id: "Avenue - Dólar::AMD", investmentName: "Avenue - Dólar", broker: "Avenue", ticker: "AMD", assetName: "Advanced Micro Devices Inc", category: "stocks_us", currency: "USD", currentQuantity: 0.1947, currentPrice: 504.28, averagePrice: 196.89, fxRate: liveUsdBrl },
+        { id: "Binance::BTC", investmentName: "Binance", broker: "Binance", ticker: "BTC", assetName: "Bitcoin", category: "crypto", currency: "USD", currentQuantity: 0.063748, currentPrice: 64882.87, averagePrice: 29882.78, fxRate: liveUsdBrl },
+        { id: "Binance::ETH", investmentName: "Binance", broker: "Binance", ticker: "ETH", assetName: "Ethereum", category: "crypto", currency: "USD", currentQuantity: 1.476322, currentPrice: 1820.67, averagePrice: 2160.00, fxRate: liveUsdBrl },
+        { id: "Binance::USDT", investmentName: "Binance", broker: "Binance", ticker: "USDT", assetName: "Tether USD", category: "crypto", currency: "USD", currentQuantity: 2170.73, currentPrice: 1.0, averagePrice: 1.0, fxRate: liveUsdBrl },
+        { id: "Coinbase::ETH", investmentName: "Coinbase", broker: "Coinbase", ticker: "ETH", assetName: "Ethereum", category: "crypto", currency: "USD", currentQuantity: 0.9197, currentPrice: 1820.67, averagePrice: 2160.00, fxRate: liveUsdBrl },
+        { id: "Mercado Bitcoin::ETH", investmentName: "Bitcoin - (API Mercado Bitcoin)", broker: "Mercado Bitcoin", ticker: "ETH", assetName: "Ethereum", category: "crypto", currency: "USD", currentQuantity: 0.40945792, currentPrice: 1820.67, averagePrice: 2160.00, fxRate: liveUsdBrl },
       ];
     }
 
     return list;
-  }, [currentSnapshot]);
+  }, [currentSnapshot, liveUsdBrl]);
 
   const groupedDeclaredAssets = useMemo(() => {
     const map = new Map<string, { investmentName: string; broker: string; category: AssetCategory; assets: DeclaredAsset[] }>();
@@ -265,7 +269,7 @@ export const TransactionsConsolidator = () => {
     quantity: "",
     unitPriceUSD: "",
     unitPriceBRL: "",
-    fxRate: "5.8069",
+    fxRate: FALLBACK_USD_BRL.toFixed(4),
     feeUSD: "0.00",
     feeBRL: "0.00",
     notes: "",
@@ -276,7 +280,7 @@ export const TransactionsConsolidator = () => {
     const asset = declaredAssets.find((a) => a.id === assetId);
     if (!asset) return;
 
-    const fx = asset.fxRate || 5.8069;
+    const fx = asset.fxRate || liveUsdBrl;
     const isUSD = asset.currency === "USD";
     const refPriceUSD = asset.currentPrice || asset.averagePrice || (isUSD ? 100 : 100 / fx);
     const refPriceBRL = isUSD ? refPriceUSD * fx : (asset.currentPrice || asset.averagePrice || 100);
@@ -309,7 +313,7 @@ export const TransactionsConsolidator = () => {
       return ordersConsolidatorEngine.getAssetSummaries(filteredOrders);
     }
     return ordersConsolidatorEngine.getAssetSummaries();
-  }, [orders, filteredOrders, isFiltered]);
+  }, [orders, filteredOrders, isFiltered, quotesVersion]);
 
   // Statistics derived directly from filtered orders and their asset summaries
   const stats = useMemo(() => {
@@ -361,9 +365,54 @@ export const TransactionsConsolidator = () => {
     return ordersConsolidatorEngine.getTaxSummary(filter.year);
   }, [orders, filter.year]);
 
+  const refreshLiveMarketQuotes = async () => {
+    try {
+      const currentOrders = ordersConsolidatorEngine.getOrders();
+      const tickers = Array.from(
+        new Set(
+          currentOrders
+            .map((o) => {
+              const t = o.ticker.toUpperCase().trim();
+              if (o.category === "stocks_br" && !t.includes(".")) return `${t}.SA`;
+              return t;
+            })
+            .filter(Boolean)
+        )
+      );
+      const [usdBrl, fetchedQuotes] = await Promise.all([
+        MarketDataService.getUsdBrl().catch(() => FALLBACK_USD_BRL),
+        tickers.length > 0 ? MarketDataService.getMultipleQuotes(tickers).catch(() => ({})) : Promise.resolve({}),
+      ]);
+      const fx = usdBrl > 0 ? usdBrl : FALLBACK_USD_BRL;
+      setLiveUsdBrl(fx);
+      ordersConsolidatorEngine.setLiveUsdBrl(fx);
+      setNewOrderForm((prev) =>
+        prev.fxRate === FALLBACK_USD_BRL.toFixed(4) ? { ...prev, fxRate: fx.toFixed(4) } : prev
+      );
+
+      const quoteMap: Record<string, { currentPriceUSD: number; fxRate: number }> = {};
+      Object.entries(fetchedQuotes).forEach(([sym, price]) => {
+        if (typeof price === "number" && price > 0) {
+          const base = sym.replace(/\.SA$/, "");
+          const entry = { currentPriceUSD: price, fxRate: fx };
+          quoteMap[sym] = entry;
+          quoteMap[base] = entry;
+          quoteMap[base.replace(".", "-")] = entry;
+        }
+      });
+      if (Object.keys(quoteMap).length > 0) {
+        ordersConsolidatorEngine.setLiveQuotes(quoteMap);
+      }
+      setQuotesVersion((v) => v + 1);
+    } catch (e) {
+      console.warn("[TransactionsConsolidator] Live quotes refresh failed:", e);
+    }
+  };
+
   useEffect(() => {
     // Ensure automatic bi-directional synchronization with crypto accounting engine
     CryptoOrdersBridgeService.syncBothEngines();
+    refreshLiveMarketQuotes();
 
     const onSynced = () => {
       setOrders(ordersConsolidatorEngine.getOrders());
@@ -380,6 +429,7 @@ export const TransactionsConsolidator = () => {
           backendOutdated: Boolean(res.backendOutdated),
           discrepancies: res.discrepancies || [],
         });
+        refreshLiveMarketQuotes();
       })
       .catch(() => null);
 
@@ -396,6 +446,7 @@ export const TransactionsConsolidator = () => {
       const res = await ExchangeOrdersSyncService.syncAllTrades();
       CryptoOrdersBridgeService.syncBothEngines();
       ordersConsolidatorEngine.recalculateAllWeightedAverages();
+      await refreshLiveMarketQuotes();
       setOrders(ordersConsolidatorEngine.getOrders());
       const discrepancies = await ExchangeOrdersSyncService.reconcileWithLiveCustody();
       setSyncDiagnostics({
@@ -461,7 +512,7 @@ export const TransactionsConsolidator = () => {
       return;
     }
 
-    const fx = parseFloat(newOrderForm.fxRate) || selectedAsset.fxRate || 5.8069;
+    const fx = parseFloat(newOrderForm.fxRate) || selectedAsset.fxRate || liveUsdBrl;
     const isUSD = selectedAsset.currency === "USD";
     const uUSD = isUSD ? parseFloat(newOrderForm.unitPriceUSD) || 0 : (parseFloat(newOrderForm.unitPriceBRL) || 0) / fx;
     const uBRL = isUSD ? uUSD * fx : parseFloat(newOrderForm.unitPriceBRL) || 0;
@@ -774,7 +825,7 @@ export const TransactionsConsolidator = () => {
                           value={selectedAsset?.currency === "USD" ? newOrderForm.unitPriceUSD : newOrderForm.unitPriceBRL}
                           onChange={(e) => {
                             const val = parseFloat(e.target.value) || 0;
-                            const fx = parseFloat(newOrderForm.fxRate) || 5.8069;
+                            const fx = parseFloat(newOrderForm.fxRate) || liveUsdBrl;
                             if (selectedAsset?.currency === "USD") {
                               setNewOrderForm({
                                 ...newOrderForm,
@@ -803,7 +854,7 @@ export const TransactionsConsolidator = () => {
                           step="any"
                           value={newOrderForm.fxRate}
                           onChange={(e) => {
-                            const fx = parseFloat(e.target.value) || 5.8069;
+                            const fx = parseFloat(e.target.value) || liveUsdBrl;
                             const uUSD = parseFloat(newOrderForm.unitPriceUSD) || 0;
                             setNewOrderForm({
                               ...newOrderForm,
@@ -826,7 +877,7 @@ export const TransactionsConsolidator = () => {
                           value={selectedAsset?.currency === "USD" ? newOrderForm.feeUSD : newOrderForm.feeBRL}
                           onChange={(e) => {
                             const fee = parseFloat(e.target.value) || 0;
-                            const fx = parseFloat(newOrderForm.fxRate) || 5.8069;
+                            const fx = parseFloat(newOrderForm.fxRate) || liveUsdBrl;
                             if (selectedAsset?.currency === "USD") {
                               setNewOrderForm({
                                 ...newOrderForm,

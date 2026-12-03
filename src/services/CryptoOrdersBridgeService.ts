@@ -3,6 +3,7 @@ import { ordersConsolidatorEngine } from "@/features/transactionsConsolidator/or
 import type { CryptoTrade, OrderSide, TaxRegime } from "@/features/cryptoAccounting/types";
 import type { ConsolidatedOrder } from "@/features/transactionsConsolidator/types";
 import { getBrokerRegime } from "@/features/cryptoAccounting/cryptoOrderNormalizer";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 const ASSET_NAME_MAP: Record<string, string> = {
   BTC: "Bitcoin",
@@ -29,7 +30,7 @@ export class CryptoOrdersBridgeService {
     if (order.orderType !== "BUY" && order.orderType !== "SELL") {
       throw new Error("Somente compras e vendas podem ser convertidas em operações cripto.");
     }
-    const fx = order.fxRate > 0 ? order.fxRate : 5.0740;
+    const fx = order.fxRate > 0 ? order.fxRate : FALLBACK_USD_BRL;
     const priceUSD = order.unitPriceUSD != null && order.unitPriceUSD > 0
       ? order.unitPriceUSD
       : order.unitPriceBRL / fx;
@@ -66,7 +67,7 @@ export class CryptoOrdersBridgeService {
   /**
    * Translates a CryptoTrade into a ConsolidatedOrder for ordersConsolidatorEngine.
    */
-  public static tradeToOrder(trade: CryptoTrade, fxRate = 5.0740): ConsolidatedOrder {
+  public static tradeToOrder(trade: CryptoTrade, fxRate = FALLBACK_USD_BRL): ConsolidatedOrder {
     const fx = trade.fxRateBRL && trade.fxRateBRL > 0 ? trade.fxRateBRL : fxRate;
     const unitPriceUSD = trade.price;
     const unitPriceBRL = trade.price * fx;

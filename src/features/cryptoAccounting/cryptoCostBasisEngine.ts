@@ -1,4 +1,5 @@
 import type { CryptoPositionStock, CryptoTrade } from "./types";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 
 export interface CostBasisLot {
   tradeId: string;
@@ -12,9 +13,9 @@ export interface CostBasisLot {
 
 export class CryptoCostBasisEngine {
   private lotsByAsset: Map<string, CostBasisLot[]> = new Map();
-  private defaultFxRateBRL = 5.0740;
+  private defaultFxRateBRL = FALLBACK_USD_BRL;
 
-  constructor(fxRateBRL = 5.0740) {
+  constructor(fxRateBRL = FALLBACK_USD_BRL) {
     this.defaultFxRateBRL = fxRateBRL;
   }
 

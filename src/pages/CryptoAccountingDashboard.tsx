@@ -46,6 +46,8 @@ import type { CryptoDisposal, CryptoTrade } from "@/features/cryptoAccounting/ty
 import { normalizeRawTrade } from "@/features/cryptoAccounting/cryptoOrderNormalizer";
 import { useSnapshots } from "@/hooks/useSnapshots";
 import { CryptoOrdersBridgeService } from "@/services/CryptoOrdersBridgeService";
+import { MarketDataService } from "@/services/MarketDataService";
+import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import { toast } from "sonner";
 
 export function GCAPGuideCard() {
@@ -170,6 +172,8 @@ export function CryptoAccountingDashboard() {
   const [hybridTarget1DropPct, setHybridTarget1DropPct] = useState("10");
   const [hybridTarget2DropPct, setHybridTarget2DropPct] = useState("20");
 
+  const [liveUsdBrl, setLiveUsdBrl] = useState<number>(FALLBACK_USD_BRL);
+
   // Portfolio integration: extract declared crypto assets for anti-declarative validation
   const { data: monthlySnapshots = [] } = useSnapshots();
   const currentSnapshot = useMemo(() => {
@@ -221,7 +225,7 @@ export function CryptoAccountingDashboard() {
               broker: brokerName,
               currentQuantity: pos.quantity || 0,
               averagePrice: pos.averagePrice || 0,
-              fxRate: pos.fxRate || 5.8069,
+              fxRate: pos.fxRate || liveUsdBrl,
             });
           }
         });
@@ -236,24 +240,24 @@ export function CryptoAccountingDashboard() {
           broker: brokerName,
           currentQuantity: 0,
           averagePrice: 0,
-          fxRate: 5.8069,
+          fxRate: liveUsdBrl,
         });
       }
     });
 
     if (list.length === 0) {
       list.push(
-        { id: "Binance::BTC", ticker: "BTC", assetName: "Bitcoin", broker: "Binance", currentQuantity: 0.088, averagePrice: 29882.78, fxRate: 5.8069 },
-        { id: "Binance::ETH", ticker: "ETH", assetName: "Ethereum", broker: "Binance", currentQuantity: 1.808, averagePrice: 2073.52, fxRate: 5.8069 },
-        { id: "Coinbase::BTC", ticker: "BTC", assetName: "Bitcoin", broker: "Coinbase", currentQuantity: 0.02, averagePrice: 29882.78, fxRate: 5.8069 },
-        { id: "Coinbase::ETH", ticker: "ETH", assetName: "Ethereum", broker: "Coinbase", currentQuantity: 0.919, averagePrice: 2160.00, fxRate: 5.8069 },
-        { id: "Binance::USDT", ticker: "USDT", assetName: "Tether USD", broker: "Binance", currentQuantity: 3858.18, averagePrice: 1.00, fxRate: 5.8069 },
-        { id: "Bybit::USDT", ticker: "USDT", assetName: "Tether USD", broker: "Bybit", currentQuantity: 4754.78, averagePrice: 1.00, fxRate: 5.8069 },
+        { id: "Binance::BTC", ticker: "BTC", assetName: "Bitcoin", broker: "Binance", currentQuantity: 0.088, averagePrice: 29882.78, fxRate: liveUsdBrl },
+        { id: "Binance::ETH", ticker: "ETH", assetName: "Ethereum", broker: "Binance", currentQuantity: 1.808, averagePrice: 2073.52, fxRate: liveUsdBrl },
+        { id: "Coinbase::BTC", ticker: "BTC", assetName: "Bitcoin", broker: "Coinbase", currentQuantity: 0.02, averagePrice: 29882.78, fxRate: liveUsdBrl },
+        { id: "Coinbase::ETH", ticker: "ETH", assetName: "Ethereum", broker: "Coinbase", currentQuantity: 0.919, averagePrice: 2160.00, fxRate: liveUsdBrl },
+        { id: "Binance::USDT", ticker: "USDT", assetName: "Tether USD", broker: "Binance", currentQuantity: 3858.18, averagePrice: 1.00, fxRate: liveUsdBrl },
+        { id: "Bybit::USDT", ticker: "USDT", assetName: "Tether USD", broker: "Bybit", currentQuantity: 4754.78, averagePrice: 1.00, fxRate: liveUsdBrl },
       );
     }
 
     return list;
-  }, [currentSnapshot]);
+  }, [currentSnapshot, liveUsdBrl]);
 
   const [selectedDeclaredCryptoId, setSelectedDeclaredCryptoId] = useState<string>("");
 
@@ -274,11 +278,11 @@ export function CryptoAccountingDashboard() {
 
   const monthBuysGrossBRL = useMemo(() => {
     return monthBuys.reduce((sum, t) => {
-      const fx = t.fxRateBRL && t.fxRateBRL > 0 ? t.fxRateBRL : 5.8069;
+      const fx = t.fxRateBRL && t.fxRateBRL > 0 ? t.fxRateBRL : liveUsdBrl;
       const b = t.grossValueBRL != null && t.grossValueBRL > 0 ? t.grossValueBRL : t.grossValue * fx;
       return sum + b;
     }, 0);
-  }, [monthBuys]);
+  }, [monthBuys, liveUsdBrl]);
 
   const [ledgerYearFilter, setLedgerYearFilter] = useState<string>("all");
 
@@ -367,6 +371,16 @@ export function CryptoAccountingDashboard() {
   useEffect(() => {
     // Run bidirectional sync on mount to ensure both engines speak the same truth
     CryptoOrdersBridgeService.syncBothEngines();
+
+    MarketDataService.getUsdBrl()
+      .then((fx) => {
+        if (Number.isFinite(fx) && fx > 0) {
+          setLiveUsdBrl(fx);
+          cryptoAccountingEngine.setFxRate(fx);
+          setRefreshKey((k) => k + 1);
+        }
+      })
+      .catch(() => null);
 
     const onSynced = () => {
       setSyncDiagnostics(ExchangeOrdersSyncService.getLastDiagnostics());
