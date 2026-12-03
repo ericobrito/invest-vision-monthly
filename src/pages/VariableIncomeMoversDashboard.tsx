@@ -114,6 +114,8 @@ interface PerformanceAsset {
   startDate?: string;
   holdingYears?: number;
   cagrPct?: number;
+  portfolioSharePct?: number;
+  rvSharePct?: number;
 }
 
 const defaultAssetStartDates: Record<string, string> = {
@@ -541,16 +543,34 @@ const VariableIncomeMoversDashboard = () => {
     });
   }, [consolidatedAssets, radarResponse, effectiveSnapshot]);
 
+  const totalRVValue = useMemo(
+    () => enrichedAssets.reduce((s, a) => s + a.currentValueBRL, 0),
+    [enrichedAssets],
+  );
+
+  const totalPortfolioBRL = useMemo(
+    () => Math.max(effectiveSnapshot?.total || 0, totalRVValue),
+    [effectiveSnapshot, totalRVValue],
+  );
+
+  const assetsWithPosition = useMemo(() => {
+    return enrichedAssets.map((a) => ({
+      ...a,
+      portfolioSharePct: totalPortfolioBRL > 0 ? (a.currentValueBRL / totalPortfolioBRL) * 100 : 0,
+      rvSharePct: totalRVValue > 0 ? (a.currentValueBRL / totalRVValue) * 100 : 0,
+    }));
+  }, [enrichedAssets, totalPortfolioBRL, totalRVValue]);
+
   const brokerOptions = useMemo(() => {
     const set = new Set<string>();
-    enrichedAssets.forEach((a) => {
+    assetsWithPosition.forEach((a) => {
       a.source.split(", ").forEach((s) => set.add(s.trim()));
     });
     return Array.from(set);
-  }, [enrichedAssets]);
+  }, [assetsWithPosition]);
 
   const sortedAssets = useMemo(() => {
-    let result = enrichedAssets.filter((a) => {
+    let result = assetsWithPosition.filter((a) => {
       const q = searchQuery.trim().toLowerCase();
       const matchesSearch = !q || a.ticker.toLowerCase().includes(q) || a.name.toLowerCase().includes(q) || a.source.toLowerCase().includes(q);
       const matchesBroker = filterBroker === "all" || a.source.includes(filterBroker);
@@ -567,18 +587,18 @@ const VariableIncomeMoversDashboard = () => {
     });
 
     return result;
-  }, [enrichedAssets, searchQuery, filterBroker, sortBy]);
+  }, [assetsWithPosition, searchQuery, filterBroker, sortBy]);
 
   const summaryMetrics = useMemo(() => {
-    const totalValue = enrichedAssets.reduce((s, a) => s + a.currentValueBRL, 0);
-    const totalApplied = enrichedAssets.reduce((s, a) => s + a.appliedAmountBRL, 0);
+    const totalValue = totalRVValue;
+    const totalApplied = assetsWithPosition.reduce((s, a) => s + a.appliedAmountBRL, 0);
     const totalProfitBRL = totalValue - totalApplied;
     const weightedProfitPct = totalApplied > 0 ? totalProfitBRL / totalApplied : 0;
 
-    const topGainer = [...enrichedAssets].sort((a, b) => b.profitPct - a.profitPct)[0];
-    const topCagr = [...enrichedAssets].filter((a) => a.cagrPct !== undefined).sort((a, b) => (b.cagrPct || 0) - (a.cagrPct || 0))[0];
-    const topProfitR$ = [...enrichedAssets].sort((a, b) => b.profitBRL - a.profitBRL)[0];
-    const worstGainer = [...enrichedAssets].sort((a, b) => a.profitPct - b.profitPct)[0];
+    const topGainer = [...assetsWithPosition].sort((a, b) => b.profitPct - a.profitPct)[0];
+    const topCagr = [...assetsWithPosition].filter((a) => a.cagrPct !== undefined).sort((a, b) => (b.cagrPct || 0) - (a.cagrPct || 0))[0];
+    const topProfitR$ = [...assetsWithPosition].sort((a, b) => b.profitBRL - a.profitBRL)[0];
+    const worstGainer = [...assetsWithPosition].sort((a, b) => a.profitPct - b.profitPct)[0];
 
     return {
       totalValue,
@@ -589,9 +609,9 @@ const VariableIncomeMoversDashboard = () => {
       topCagr,
       topProfitR$,
       worstGainer,
-      count: enrichedAssets.length,
+      count: assetsWithPosition.length,
     };
-  }, [enrichedAssets]);
+  }, [assetsWithPosition, totalRVValue]);
 
   const chartData = useMemo(() => {
     const top8 = [...enrichedAssets]
@@ -865,7 +885,7 @@ const VariableIncomeMoversDashboard = () => {
               onClick={() => setSortBy("currentValue")}
               className="text-xs h-8 flex-1 sm:flex-none"
             >
-              📊 Posição (R$)
+              📊 Posição (% / R$)
             </Button>
             <Button
               variant={sortBy === "potential" ? "default" : "outline"}
@@ -990,7 +1010,11 @@ const VariableIncomeMoversDashboard = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 border-t border-border/50">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 border-t border-border/50 flex-wrap gap-2">
+                        <div>
+                          Carteira: <strong className="text-cyan-400 font-mono">{(asset.portfolioSharePct ?? 0).toFixed(2)}%</strong>
+                          <span className="text-[10px] ml-1">(RV: {(asset.rvSharePct ?? 0).toFixed(1)}%)</span>
+                        </div>
                         <div>
                           P. Médio: <strong className="text-foreground font-mono">{asset.averagePriceUSD ? formatUSD(asset.averagePriceUSD) : "—"}</strong>
                         </div>
@@ -1026,6 +1050,7 @@ const VariableIncomeMoversDashboard = () => {
                     <TableHead className="font-semibold text-right">Preço Médio</TableHead>
                     <TableHead className="font-semibold text-right">Preço Atual</TableHead>
                     <TableHead className="font-semibold text-right text-primary">Valor Atual (R$)</TableHead>
+                    <TableHead className="font-semibold text-right text-cyan-400">Posição Carteira</TableHead>
                     <TableHead className="font-semibold text-right">Lucro (R$)</TableHead>
                     <TableHead className="font-semibold text-right">Rentabilidade</TableHead>
                     <TableHead className="font-semibold text-right text-emerald-400">Rentabilidade CAGR</TableHead>
@@ -1035,14 +1060,14 @@ const VariableIncomeMoversDashboard = () => {
                 <TableBody>
                   {isLoading ? (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center py-12 text-muted-foreground">
+                      <TableCell colSpan={11} className="text-center py-12 text-muted-foreground">
                         <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-primary" />
                         Carregando posições de renda variável...
                       </TableCell>
                     </TableRow>
                   ) : sortedAssets.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center py-12 text-muted-foreground">
+                      <TableCell colSpan={11} className="text-center py-12 text-muted-foreground">
                         Nenhum ativo encontrado com os filtros atuais.
                       </TableCell>
                     </TableRow>
@@ -1085,6 +1110,17 @@ const VariableIncomeMoversDashboard = () => {
                             {formatBRL(asset.currentValueBRL)}
                             <div className="text-[10px] text-muted-foreground font-normal">
                               {asset.currentValueUSD ? `${formatUSD(asset.currentValueUSD)} · FX ${asset.fxRate || 5.0740}` : `Aplicado: ${formatBRL(asset.appliedAmountBRL)}`}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-mono whitespace-nowrap">
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="font-bold text-cyan-400 text-xs">
+                                {(asset.portfolioSharePct ?? 0).toFixed(2)}%
+                              </span>
+                              <Progress value={Math.min(100, asset.portfolioSharePct ?? 0)} className="w-16 h-1.5" />
+                              <span className="text-[10px] text-muted-foreground font-normal">
+                                RV: {(asset.rvSharePct ?? 0).toFixed(1)}%
+                              </span>
                             </div>
                           </TableCell>
                           <TableCell className={`text-right font-mono font-bold whitespace-nowrap ${isPositive ? "text-emerald-400" : "text-destructive"}`}>
