@@ -60,29 +60,42 @@ export function useVariableAssets() {
     setLoading(true);
     try {
       const data = await call<ListResponse>({ action: "list" });
-      setConnections(
-        (data.connections ?? []).map((c) => ({
-          id: c.id,
-          provider: c.provider,
-          label: c.label,
-          status: c.status,
-          lastSync: c.last_sync,
-          lastError: c.last_error,
-        })),
+      const mappedConns: Connection[] = (data.connections ?? []).map((c) => ({
+        id: c.id,
+        provider: c.provider,
+        label: c.label,
+        status: c.status,
+        lastSync: c.last_sync,
+        lastError: c.last_error,
+      }));
+      setConnections(mappedConns);
+
+      // Avoid double-counting stale positions from a failed duplicate connection
+      // when an active connection already exists for the same provider.
+      const activeProviders = new Set(
+        mappedConns.filter((c) => c.status === "active").map((c) => c.provider),
       );
+      const staleErrorConnIds = new Set(
+        mappedConns
+          .filter((c) => c.status === "error" && activeProviders.has(c.provider))
+          .map((c) => c.id),
+      );
+
       setPositions(
-        (data.positions ?? []).map((p) => ({
-          id: p.id,
-          ticker: p.ticker,
-          quantity: Number(p.quantity),
-          currentValue: Number(p.current_value),
-          assetType: p.asset_type,
-          broker: p.broker,
-          source: p.source,
-          provider: p.provider ?? undefined,
-          connectionId: p.connection_id ?? undefined,
-          lastSync: p.last_sync,
-        })),
+        (data.positions ?? [])
+          .filter((p) => !p.connection_id || !staleErrorConnIds.has(p.connection_id))
+          .map((p) => ({
+            id: p.id,
+            ticker: p.ticker,
+            quantity: Number(p.quantity),
+            currentValue: Number(p.current_value),
+            assetType: p.asset_type,
+            broker: p.broker,
+            source: p.source,
+            provider: p.provider ?? undefined,
+            connectionId: p.connection_id ?? undefined,
+            lastSync: p.last_sync,
+          })),
       );
     } finally {
       setLoading(false);

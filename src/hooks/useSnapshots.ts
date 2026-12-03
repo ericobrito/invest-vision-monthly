@@ -79,8 +79,17 @@ export function useSnapshots() {
           ]);
 
           const dynamicFx: FxRates = liveUsdBrl > 0 ? { ...(fxRates || {}), USD: liveUsdBrl } : (fxRates || {});
+          const rawEdgeConns: any[] = Array.isArray(edgeData?.data?.connections) ? edgeData.data.connections : [];
+          const activeProviders = new Set(
+            rawEdgeConns.filter((c: any) => c.status === "active").map((c: any) => String(c.provider || "").toLowerCase()),
+          );
+          const staleErrIds = new Set(
+            rawEdgeConns
+              .filter((c: any) => c.status === "error" && activeProviders.has(String(c.provider || "").toLowerCase()))
+              .map((c: any) => c.id),
+          );
           const edgePositions: any[] = (edgeData?.data?.positions && Array.isArray(edgeData.data.positions))
-            ? edgeData.data.positions
+            ? edgeData.data.positions.filter((p: any) => !p.connection_id || !staleErrIds.has(p.connection_id))
             : [];
 
           const latestFallbackMonth = fallbackMonthlyData[fallbackMonthlyData.length - 1]?.month;
@@ -115,26 +124,33 @@ export function useSnapshots() {
                 const connPositions = edgePositions.filter((p: any) => (p.provider || p.broker || "").toLowerCase() === matchedProvider);
                 const usdRate = liveUsdBrl > 0 ? liveUsdBrl : (dynamicFx?.USD || FALLBACK_USD_BRL);
 
-                // For Coinbase: dynamic calculation of BTC (spot 0.02) + ETH (staking 0.919702)
+                // For Coinbase: prioritize live connected positions (va_positions), fallback to baseline
                 if (matchedProvider === "coinbase") {
                   const btcPrice = marketQuotes["BTC"] || 74800;
                   const ethPrice = marketQuotes["ETH"] || 2120;
-                  const btcValUSD = Number((0.020000 * btcPrice).toFixed(2));
-                  const ethValUSD = Number((0.919702 * ethPrice).toFixed(2));
+                  const btcPos = connPositions.find((p: any) => (p.ticker || "").toUpperCase() === "BTC");
+                  const ethPos = connPositions.find((p: any) => (p.ticker || "").toUpperCase() === "ETH");
+                  const btcQty = btcPos ? Number(btcPos.quantity) : 0.020000;
+                  const ethQty = ethPos ? Number(ethPos.quantity) : 0.919702;
+
+                  const btcValUSD = Number((btcQty * btcPrice).toFixed(2));
+                  const ethValUSD = Number((ethQty * ethPrice).toFixed(2));
                   const totalCoinbaseUSD = Number((btcValUSD + ethValUSD).toFixed(2));
                   const totalCoinbaseBRL = Number((totalCoinbaseUSD * usdRate).toFixed(2));
-                  const appliedUSD = 2213.03;
+                  const btcAppUSD = Number((btcQty * 29882.78).toFixed(2));
+                  const ethAppUSD = Number((ethQty * 2160.00).toFixed(2));
+                  const appliedUSD = Number((btcAppUSD + ethAppUSD).toFixed(2));
                   const appliedBRL = Number((appliedUSD * usdRate).toFixed(2));
 
                   const coinbasePositions: Position[] = [
                     {
                       symbol: "BTC",
                       name: "Bitcoin (Spot)",
-                      quantity: 0.020000,
+                      quantity: btcQty,
                       averagePrice: 29882.78,
                       currentPrice: btcPrice,
-                      appliedAmount: 597.66,
-                      appliedAmountBRL: Number((597.66 * usdRate).toFixed(2)),
+                      appliedAmount: btcAppUSD,
+                      appliedAmountBRL: Number((btcAppUSD * usdRate).toFixed(2)),
                       currentValue: btcValUSD,
                       currentValueBRL: Number((btcValUSD * usdRate).toFixed(2)),
                       currency: "USD",
@@ -143,11 +159,11 @@ export function useSnapshots() {
                     {
                       symbol: "ETH",
                       name: "Ethereum (Staking)",
-                      quantity: 0.919702,
+                      quantity: ethQty,
                       averagePrice: 2160.00,
                       currentPrice: ethPrice,
-                      appliedAmount: 1615.37,
-                      appliedAmountBRL: Number((1615.37 * usdRate).toFixed(2)),
+                      appliedAmount: ethAppUSD,
+                      appliedAmountBRL: Number((ethAppUSD * usdRate).toFixed(2)),
                       currentValue: ethValUSD,
                       currentValueBRL: Number((ethValUSD * usdRate).toFixed(2)),
                       currency: "USD",
@@ -167,12 +183,14 @@ export function useSnapshots() {
                   };
                 }
 
-                // For Mercado Bitcoin: dynamic ETH position (0.40945792 ETH)
+                // For Mercado Bitcoin: prioritize live connected positions (va_positions)
                 if (matchedProvider === "mercado_bitcoin") {
                   const ethPrice = marketQuotes["ETH"] || 2120;
-                  const mbUSD = Number((0.40945792 * ethPrice).toFixed(2));
+                  const ethPos = connPositions.find((p: any) => (p.ticker || "").toUpperCase() === "ETH");
+                  const ethQty = ethPos ? Number(ethPos.quantity) : 0.40945792;
+                  const mbUSD = Number((ethQty * ethPrice).toFixed(2));
                   const mbBRL = Number((mbUSD * usdRate).toFixed(2));
-                  const appUSD = inv.applied != null ? Number(inv.applied) : 892.56;
+                  const appUSD = inv.applied != null ? Number(inv.applied) : Number((ethQty * 2160.00).toFixed(2));
                   return {
                     ...inv,
                     mode: "CONNECTED" as const,
@@ -185,7 +203,7 @@ export function useSnapshots() {
                       {
                         symbol: "ETH",
                         name: "Ethereum (Mercado Bitcoin)",
-                        quantity: 0.40945792,
+                        quantity: ethQty,
                         averagePrice: 2160.00,
                         currentPrice: ethPrice,
                         appliedAmount: appUSD,
@@ -530,15 +548,29 @@ export function useSnapshots() {
         }
 
         const connById = new Map((vaConnections || []).map((c: any) => [c.id, c]));
+        const activeConnByProvider = new Map<string, string>();
+        for (const c of (vaConnections || [])) {
+          if ((c as any).status === "active" && (c as any).provider) {
+            activeConnByProvider.set(String((c as any).provider).toLowerCase(), (c as any).id);
+          }
+        }
 
         for (const inv of (investments || [])) {
           let matchedConnId = inv.connection_id;
+          // If investment points to an error connection while an active connection exists for the same provider, prefer active
+          if (matchedConnId && connById.has(matchedConnId)) {
+            const linkedConn: any = connById.get(matchedConnId);
+            if (linkedConn?.status === "error" && linkedConn?.provider) {
+              const activeId = activeConnByProvider.get(String(linkedConn.provider).toLowerCase());
+              if (activeId) matchedConnId = activeId;
+            }
+          }
           if (!matchedConnId) {
             const n = (inv.name || "").toLowerCase();
             for (const [cId, conn] of connById.entries()) {
               const prov = ((conn as any).provider || "").toLowerCase();
               if (prov && (n.includes(prov) || n.includes(prov.replace("_", " ")))) {
-                matchedConnId = cId as string;
+                matchedConnId = activeConnByProvider.get(prov) || (cId as string);
                 break;
               }
             }
@@ -551,33 +583,54 @@ export function useSnapshots() {
               appliedAmount: p.applied_amount != null ? Number(p.applied_amount) : undefined,
               currency: p.currency || "BRL",
             }));
-            const isCoinbase = (inv.name || "").toLowerCase().includes("coinbase");
-            const isMB = (inv.name || "").toLowerCase().includes("mercado bitcoin") || (inv.name || "").toLowerCase().includes("bitcoin - (api");
-            const isBinance = (inv.name || "").toLowerCase().includes("binance");
+            const connProvider = ((connById.get(matchedConnId) as any)?.provider || "").toLowerCase();
+            const isCoinbase = connProvider === "coinbase" || (inv.name || "").toLowerCase().includes("coinbase");
+            const isMB = connProvider === "mercado_bitcoin" || (inv.name || "").toLowerCase().includes("mercado bitcoin") || (inv.name || "").toLowerCase().includes("bitcoin - (api");
+            const isBinance = connProvider === "binance" || (inv.name || "").toLowerCase().includes("binance");
 
             const usdRate = liveUsdBrl > 0 ? liveUsdBrl : (fxRates["USD"] || FALLBACK_USD_BRL);
             const liveBtcUsd = liveQuotes["BTC"] || 74800;
             const liveEthUsd = liveQuotes["ETH"] || 2120;
 
             if (isCoinbase) {
+              const cbRows = rawPos.filter((rp: any) => {
+                const s = (rp.ticker || "").toUpperCase();
+                return s !== "BRL" && (Number(rp.quantity) > 0 || Number(rp.current_value) > 0);
+              });
               mappedAssets.length = 0;
-              mappedAssets.push(
-                {
-                  currentValue: Number((0.02 * liveBtcUsd * usdRate).toFixed(2)),
-                  appliedAmount: Number((597.66 * usdRate).toFixed(2)),
-                  currency: "BRL",
-                },
-                {
-                  currentValue: Number((0.919702 * liveEthUsd * usdRate).toFixed(2)),
-                  appliedAmount: Number((1615.37 * usdRate).toFixed(2)),
-                  currency: "BRL",
+              if (cbRows.length > 0) {
+                for (const rp of cbRows) {
+                  const sym = (rp.ticker || "").toUpperCase();
+                  const qty = Number(rp.quantity) || 0;
+                  const livePrice = liveQuotes[sym] || (sym === "BTC" ? liveBtcUsd : sym === "ETH" ? liveEthUsd : (qty > 0 ? (Number(rp.current_value) / qty) / usdRate : 1));
+                  const avg = sym === "BTC" ? 29882.78 : sym === "ETH" ? 2160.00 : livePrice;
+                  mappedAssets.push({
+                    currentValue: Number((qty * livePrice * usdRate).toFixed(2)),
+                    appliedAmount: Number((qty * avg * usdRate).toFixed(2)),
+                    currency: "BRL",
+                  });
                 }
-              );
+              } else {
+                mappedAssets.push(
+                  {
+                    currentValue: Number((0.02 * liveBtcUsd * usdRate).toFixed(2)),
+                    appliedAmount: Number((597.66 * usdRate).toFixed(2)),
+                    currency: "BRL",
+                  },
+                  {
+                    currentValue: Number((0.919702 * liveEthUsd * usdRate).toFixed(2)),
+                    appliedAmount: Number((1615.37 * usdRate).toFixed(2)),
+                    currency: "BRL",
+                  }
+                );
+              }
             } else if (isMB) {
+              const mbEthRow = rawPos.find((rp: any) => (rp.ticker || "").toUpperCase() === "ETH");
+              const mbEthQty = mbEthRow ? Number(mbEthRow.quantity) : 0.40945792;
               mappedAssets.length = 0;
               mappedAssets.push({
-                currentValue: Number((0.40945792 * liveEthUsd * usdRate).toFixed(2)),
-                appliedAmount: Number((892.56 * usdRate).toFixed(2)),
+                currentValue: Number((mbEthQty * liveEthUsd * usdRate).toFixed(2)),
+                appliedAmount: inv.applied != null && Number(inv.applied) > 0 ? Number(inv.applied) : Number((mbEthQty * 2160.00 * usdRate).toFixed(2)),
                 currency: "BRL",
               });
             } else if (isBinance) {
@@ -646,46 +699,81 @@ export function useSnapshots() {
 
             if (!positionsByInvestment.has(inv.id)) {
               if (isCoinbase) {
-                positionsByInvestment.set(inv.id, [
-                  {
-                    symbol: "BTC",
-                    name: "Bitcoin (Spot)",
-                    quantity: 0.020000,
-                    averagePrice: 29882.78,
-                    currentPrice: liveBtcUsd,
-                    appliedAmount: 597.66,
-                    appliedAmountBRL: Number((597.66 * usdRate).toFixed(2)),
-                    currentValue: Number((0.02 * liveBtcUsd).toFixed(2)),
-                    currentValueBRL: Number((0.02 * liveBtcUsd * usdRate).toFixed(2)),
-                    currency: "USD",
-                    fxRate: usdRate,
-                  },
-                  {
-                    symbol: "ETH",
-                    name: "Ethereum (Staking)",
-                    quantity: 0.919702,
-                    averagePrice: 2160.00,
-                    currentPrice: liveEthUsd,
-                    appliedAmount: 1615.37,
-                    appliedAmountBRL: Number((1615.37 * usdRate).toFixed(2)),
-                    currentValue: Number((0.919702 * liveEthUsd).toFixed(2)),
-                    currentValueBRL: Number((0.919702 * liveEthUsd * usdRate).toFixed(2)),
-                    currency: "USD",
-                    fxRate: usdRate,
-                  },
-                ]);
+                const cbRows = rawPos.filter((rp: any) => {
+                  const s = (rp.ticker || "").toUpperCase();
+                  return s !== "BRL" && (Number(rp.quantity) > 0 || Number(rp.current_value) > 0);
+                });
+                if (cbRows.length > 0) {
+                  positionsByInvestment.set(
+                    inv.id,
+                    cbRows.map((p: any) => {
+                      const sym = (p.ticker || "").toUpperCase();
+                      const qty = Number(p.quantity) || 0;
+                      const livePrice = liveQuotes[sym] || (sym === "BTC" ? liveBtcUsd : sym === "ETH" ? liveEthUsd : (qty > 0 ? (Number(p.current_value) / qty) / usdRate : 1));
+                      const avgPrice = sym === "BTC" ? 29882.78 : sym === "ETH" ? 2160.00 : livePrice;
+                      const valUSD = Number((qty * livePrice).toFixed(2));
+                      const appUSD = Number((qty * avgPrice).toFixed(2));
+                      return {
+                        symbol: sym,
+                        name: sym === "BTC" ? "Bitcoin (Spot)" : sym === "ETH" ? "Ethereum (Staking)" : sym,
+                        quantity: qty,
+                        averagePrice: avgPrice,
+                        currentPrice: livePrice,
+                        appliedAmount: appUSD,
+                        appliedAmountBRL: Number((appUSD * usdRate).toFixed(2)),
+                        currentValue: valUSD,
+                        currentValueBRL: Number((valUSD * usdRate).toFixed(2)),
+                        currency: "USD",
+                        fxRate: usdRate,
+                      };
+                    }),
+                  );
+                } else {
+                  positionsByInvestment.set(inv.id, [
+                    {
+                      symbol: "BTC",
+                      name: "Bitcoin (Spot)",
+                      quantity: 0.020000,
+                      averagePrice: 29882.78,
+                      currentPrice: liveBtcUsd,
+                      appliedAmount: 597.66,
+                      appliedAmountBRL: Number((597.66 * usdRate).toFixed(2)),
+                      currentValue: Number((0.02 * liveBtcUsd).toFixed(2)),
+                      currentValueBRL: Number((0.02 * liveBtcUsd * usdRate).toFixed(2)),
+                      currency: "USD",
+                      fxRate: usdRate,
+                    },
+                    {
+                      symbol: "ETH",
+                      name: "Ethereum (Staking)",
+                      quantity: 0.919702,
+                      averagePrice: 2160.00,
+                      currentPrice: liveEthUsd,
+                      appliedAmount: 1615.37,
+                      appliedAmountBRL: Number((1615.37 * usdRate).toFixed(2)),
+                      currentValue: Number((0.919702 * liveEthUsd).toFixed(2)),
+                      currentValueBRL: Number((0.919702 * liveEthUsd * usdRate).toFixed(2)),
+                      currency: "USD",
+                      fxRate: usdRate,
+                    },
+                  ]);
+                }
               } else if (isMB) {
+                const mbEthRow = rawPos.find((rp: any) => (rp.ticker || "").toUpperCase() === "ETH");
+                const mbEthQty = mbEthRow ? Number(mbEthRow.quantity) : 0.40945792;
+                const valUSD = Number((mbEthQty * liveEthUsd).toFixed(2));
+                const appUSD = Number((mbEthQty * 2160.00).toFixed(2));
                 positionsByInvestment.set(inv.id, [
                   {
                     symbol: "ETH",
                     name: "Ethereum (Mercado Bitcoin)",
-                    quantity: 0.40945792,
+                    quantity: mbEthQty,
                     averagePrice: 2160.00,
                     currentPrice: liveEthUsd,
-                    appliedAmount: 892.56,
-                    appliedAmountBRL: Number((892.56 * usdRate).toFixed(2)),
-                    currentValue: Number((0.40945792 * liveEthUsd).toFixed(2)),
-                    currentValueBRL: Number((0.40945792 * liveEthUsd * usdRate).toFixed(2)),
+                    appliedAmount: appUSD,
+                    appliedAmountBRL: Number((appUSD * usdRate).toFixed(2)),
+                    currentValue: valUSD,
+                    currentValueBRL: Number((valUSD * usdRate).toFixed(2)),
                     currency: "USD",
                     fxRate: usdRate,
                   },

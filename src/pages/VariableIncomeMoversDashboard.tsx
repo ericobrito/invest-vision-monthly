@@ -1,8 +1,10 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useSnapshots } from "@/hooks/useSnapshots";
 import { useVariableAssets } from "@/features/variableAssets/useVariableAssets";
 import { useRadarData } from "@/hooks/useRadarData";
+import { MarketDataService } from "@/services/MarketDataService";
+import { FALLBACK_USD_BRL, CRYPTO_AVERAGE_FALLBACKS } from "@/config/marketDefaults";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -94,7 +96,30 @@ function parseStartDateStr(raw?: string, defaultYear = "2024"): { date: Date; st
   return { date: new Date(`${year}-01-01`), str: `${year}-01-01`, year };
 }
 
-const DEFAULT_USD_BRL_FX = 5.0740;
+function canonicalBrokerKey(raw: string): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "CONECTADO";
+  if (s.includes("binance")) return "BINANCE";
+  if (s.includes("coinbase")) return "COINBASE";
+  if (s.includes("mercado") || s === "bitcoin" || s.includes("bitcoin - (api")) return "MERCADO_BITCOIN";
+  if (s.includes("bybit")) return "BYBIT";
+  if (s.includes("kraken")) return "KRAKEN";
+  if (s.includes("avenue") || s.includes("dólar") || s.includes("dolar")) return "AVENUE";
+  return s.toUpperCase();
+}
+
+function canonicalDisplayBroker(raw: string): string {
+  const key = canonicalBrokerKey(raw);
+  if (key === "BINANCE") return "Binance";
+  if (key === "COINBASE") return "Coinbase";
+  if (key === "MERCADO_BITCOIN") return "Mercado Bitcoin";
+  if (key === "BYBIT") return "Bybit";
+  if (key === "KRAKEN") return "Kraken";
+  if (key === "AVENUE") return "Avenue - Dólar";
+  return raw.trim() || "Conectado";
+}
+
+const DEFAULT_USD_BRL_FX = FALLBACK_USD_BRL;
 
 interface PerformanceAsset {
   ticker: string;
@@ -170,12 +195,35 @@ const knownAthMap: Record<string, number> = {
 
 const VariableIncomeMoversDashboard = () => {
   const { data: monthlySnapshots = [], isLoading: snapshotsLoading } = useSnapshots();
-  const { positions: variablePositions = [], loading: variableLoading } = useVariableAssets();
+  const {
+    positions: variablePositions = [],
+    connections: variableConnections = [],
+    loading: variableLoading,
+  } = useVariableAssets();
+
+  const [liveUsdBrl, setLiveUsdBrl] = useState<number>(DEFAULT_USD_BRL_FX);
+  const [liveCryptoQuotes, setLiveCryptoQuotes] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      MarketDataService.getUsdBrl().catch(() => DEFAULT_USD_BRL_FX),
+      MarketDataService.getMultipleQuotes(["BTC", "ETH", "SOL"]).catch(() => ({})),
+    ]).then(([usd, quotes]) => {
+      if (!active) return;
+      if (usd && usd > 0) setLiveUsdBrl(usd);
+      if (quotes && Object.keys(quotes).length > 0) setLiveCryptoQuotes(quotes);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [selectedMonth, setSelectedMonth] = useState<string>("latest");
   const [sortBy, setSortBy] = useState<"profitPct" | "cagr" | "profitBRL" | "currentValue" | "potential">("profitPct");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterBroker, setFilterBroker] = useState<string>("all");
+  const [filterPosition, setFilterPosition] = useState<string>("all");
   const [displayMode, setDisplayMode] = useState<"table" | "cards">("table");
 
   const snapshotOptions = useMemo(() => {
@@ -192,71 +240,97 @@ const VariableIncomeMoversDashboard = () => {
   }, [monthlySnapshots, selectedMonth]);
 
   const consolidatedAssets = useMemo(() => {
-    const map = new Map<string, PerformanceAsset & { sources: Set<string> }>();
+    const map = new Map<string, PerformanceAsset & { sources: Set<string>; displaySources: Set<string> }>();
+    const activeFx = liveUsdBrl > 0 ? liveUsdBrl : DEFAULT_USD_BRL_FX;
+    const connectedProvidersLoaded = new Set<string>();
 
     const ignoredDustTickers = new Set([
       "NEON", "CBK", "ZRO", "PENDLE", "GRAPE", "TOMI", "RENDER",
       "NIGHT", "NIGHT-USD", "SOL", "SOL-USD",
-      "SOFISA", "CDB", "LCI", "LCA", "BANCO", "TESOURO", "CONSOLIDADOS"
+      "SOFISA", "CDB", "LCI", "LCA", "BANCO", "TESOURO", "CONSOLIDADOS", "BRL"
     ]);
 
     const knownCryptoPositions: Record<string, {
       name: string;
       averagePriceUSD: number;
     }> = {
-      "BTC": { name: "Bitcoin", averagePriceUSD: 29882.78 },
-      "BTC-USD": { name: "Bitcoin", averagePriceUSD: 29882.78 },
-      "ETH": { name: "Ethereum", averagePriceUSD: 2160.00 },
-      "ETH-USD": { name: "Ethereum", averagePriceUSD: 2160.00 },
+      "BTC": { name: "Bitcoin", averagePriceUSD: CRYPTO_AVERAGE_FALLBACKS.BTC.defaultAvg },
+      "BTC-USD": { name: "Bitcoin", averagePriceUSD: CRYPTO_AVERAGE_FALLBACKS.BTC.defaultAvg },
+      "ETH": { name: "Ethereum", averagePriceUSD: CRYPTO_AVERAGE_FALLBACKS.ETH.defaultAvg },
+      "ETH-USD": { name: "Ethereum", averagePriceUSD: CRYPTO_AVERAGE_FALLBACKS.ETH.defaultAvg },
       "USDT": { name: "Tether USD", averagePriceUSD: 1.00 },
       "USDT-USD": { name: "Tether USD", averagePriceUSD: 1.00 },
     };
+
+    // Build lookup for any user-saved appliedBRL on connected DB investments (e.g. Mercado Bitcoin / Bitcoin)
+    const dbAppliedByBroker = new Map<string, number>();
+    if (effectiveSnapshot?.investments) {
+      for (const inv of effectiveSnapshot.investments) {
+        const bKey = canonicalBrokerKey(inv.name);
+        const appBrl = inv.appliedBRL ?? inv.applied;
+        if (appBrl != null && Number(appBrl) > 0) {
+          dbAppliedByBroker.set(bKey, Number(appBrl));
+        }
+      }
+    }
 
     variablePositions.forEach((pos) => {
       const rawSym = (pos.ticker || (pos as any).symbol || "").toUpperCase().trim();
       if (!rawSym || ignoredDustTickers.has(rawSym) || rawSym.startsWith("NIGHT") || rawSym.startsWith("SOL")) return;
 
       const norm = normalizeTicker(rawSym);
-      if (!norm || norm.startsWith("NIGHT") || norm.startsWith("SOL")) return;
+      if (!norm || ignoredDustTickers.has(norm) || norm.startsWith("NIGHT") || norm.startsWith("SOL")) return;
 
       const qty = Number(pos.quantity) || 0;
-      const valBRL = Number(pos.currentValue) || 0;
-      const fx = DEFAULT_USD_BRL_FX;
+      const storedValBRL = Number(pos.currentValue) || 0;
+      if (storedValBRL < 10 && qty <= 0) return;
 
-      if (valBRL < 10 && qty <= 0) return;
+      const rawSrc = pos.broker || pos.provider || "Conectado";
+      const brokerKey = canonicalBrokerKey(rawSrc);
+      const displaySrc = canonicalDisplayBroker(rawSrc);
+      connectedProvidersLoaded.add(brokerKey);
 
       const knownCrypto = knownCryptoPositions[norm] || knownCryptoPositions[`${norm}-USD`];
-      const avgP = Number((pos as any).averagePrice || (pos as any).avgPrice || (pos as any).precoMedio) || knownCrypto?.averagePriceUSD;
-      const currP = Number((pos as any).currentPrice || (pos as any).price) || (qty > 0 ? (valBRL / qty) / fx : undefined);
+      const liveSpotPrice = norm === "USDT" ? 1.0 : liveCryptoQuotes[norm];
+      const currP =
+        Number((pos as any).currentPrice || (pos as any).price) ||
+        liveSpotPrice ||
+        (qty > 0 ? (storedValBRL / qty) / activeFx : undefined);
+      const valUSD = qty > 0 && currP ? qty * currP : storedValBRL / activeFx;
+      const valBRL = liveSpotPrice && qty > 0 ? qty * liveSpotPrice * activeFx : storedValBRL;
 
+      const avgP = Number((pos as any).averagePrice || (pos as any).avgPrice || (pos as any).precoMedio) || knownCrypto?.averagePriceUSD;
       let appBRL = Number((pos as any).appliedAmountBRL || (pos as any).appliedAmount || (pos as any).investedValue || 0);
+      if (appBRL <= 0 && brokerKey === "MERCADO_BITCOIN" && dbAppliedByBroker.has("MERCADO_BITCOIN")) {
+        appBRL = dbAppliedByBroker.get("MERCADO_BITCOIN")!;
+      }
       if (appBRL <= 0 && avgP && qty > 0) {
-        appBRL = qty * avgP * fx;
+        appBRL = qty * avgP * activeFx;
       }
       if (appBRL <= 0) {
         appBRL = valBRL;
       }
 
-      const valUSD = qty > 0 && currP ? qty * currP : valBRL / fx;
-
-      const src = pos.broker || pos.provider || "Conectado";
       const existing = map.get(norm);
 
       if (existing) {
-        if (!existing.sources.has(src)) {
+        if (!existing.sources.has(brokerKey)) {
           existing.quantity += qty;
           existing.currentValueBRL += valBRL;
           existing.appliedAmountBRL += appBRL;
-          existing.sources.add(src);
+          existing.currentValueUSD = (existing.currentValueUSD || 0) + valUSD;
+          existing.sources.add(brokerKey);
+          existing.displaySources.add(displaySrc);
         }
         if (currP) existing.currentPriceUSD = currP;
         if (avgP) existing.averagePriceUSD = avgP;
+        existing.fxRate = activeFx;
       } else {
         const posDate = (pos as any).purchaseDate || (pos as any).purchase_date || defaultAssetStartDates[norm] || "2024-01-01";
         map.set(norm, {
           ticker: norm,
           name: (pos as any).name || knownCrypto?.name || norm,
-          source: src,
+          source: displaySrc,
           quantity: qty,
           currentValueUSD: valUSD,
           currentValueBRL: valBRL,
@@ -265,27 +339,37 @@ const VariableIncomeMoversDashboard = () => {
           profitPct: appBRL > 0 ? (valBRL - appBRL) / appBRL : 0,
           currentPriceUSD: currP,
           averagePriceUSD: avgP,
-          fxRate: fx,
+          fxRate: activeFx,
           startDate: posDate,
-          sources: new Set([src]),
+          sources: new Set([brokerKey]),
+          displaySources: new Set([displaySrc]),
         });
       }
     });
 
     if (effectiveSnapshot?.investments) {
       effectiveSnapshot.investments.forEach((inv) => {
+        const invBrokerKey = canonicalBrokerKey(inv.name);
+        // Skip snapshot crypto rows if live API positions already came from va_positions for this exchange
+        if (
+          connectedProvidersLoaded.has(invBrokerKey) &&
+          ["BINANCE", "COINBASE", "MERCADO_BITCOIN", "BYBIT", "KRAKEN"].includes(invBrokerKey)
+        ) {
+          return;
+        }
+
         if (inv.positions && inv.positions.length > 0) {
           inv.positions.forEach((p: any) => {
             const rawSym = (p.symbol || p.ticker || "").toUpperCase().trim();
             if (!rawSym || ignoredDustTickers.has(rawSym) || rawSym.startsWith("NIGHT") || rawSym.startsWith("SOL")) return;
 
             const norm = normalizeTicker(rawSym);
-            if (!norm || norm.startsWith("NIGHT") || norm.startsWith("SOL")) return;
+            if (!norm || ignoredDustTickers.has(norm) || norm.startsWith("NIGHT") || norm.startsWith("SOL")) return;
 
             const known = avenueKnownPositions[norm];
             const qty = Number(p.quantity) || (known?.quantity ?? 0);
             const valUSD = Number(p.currentValueUSD || p.nativeValue) || (known?.currentValueUSD ?? 0);
-            const fx = Number(p.fxRate || p.fx) || DEFAULT_USD_BRL_FX;
+            const fx = Number(p.fxRate || p.fx) || activeFx;
             const valBRL = Number(p.currentValueBRL != null ? p.currentValueBRL : p.currentValue) || (valUSD > 0 ? valUSD * fx : 0) || (known?.currentValueBRL ?? 0);
             const appBRL = Number(p.appliedAmountBRL != null ? p.appliedAmountBRL : p.appliedAmount) || (known?.appliedAmountBRL ?? 0);
             const currP = Number(p.currentPrice || p.price || p.currentPriceUSD) || known?.currentPrice;
@@ -293,30 +377,32 @@ const VariableIncomeMoversDashboard = () => {
 
             if (valBRL < 10 && qty <= 0) return;
 
-            const src = inv.name || "Foto Mensal";
+            const displaySrc = canonicalDisplayBroker(inv.name || "Foto Mensal");
             const rawYearStarted = inv.yearStarted || (inv as any).year_started;
             const yearStr = rawYearStarted ? String(rawYearStarted).slice(0, 4) : undefined;
             const posDate = (p as any).purchaseDate || (p as any).purchase_date || (yearStr ? `${yearStr}-01-01` : undefined) || defaultAssetStartDates[norm] || "2024-01-01";
             const existing = map.get(norm);
 
             if (existing) {
-              if (!existing.sources.has(src)) {
+              if (!existing.sources.has(invBrokerKey)) {
                 existing.quantity += qty;
                 existing.currentValueBRL += valBRL;
                 existing.appliedAmountBRL += appBRL;
                 if (valUSD > 0) existing.currentValueUSD = (existing.currentValueUSD || 0) + valUSD;
-                existing.sources.add(src);
+                existing.sources.add(invBrokerKey);
+                existing.displaySources.add(displaySrc);
               }
               if (currP) existing.currentPriceUSD = currP;
               if (avgP) existing.averagePriceUSD = avgP;
+              existing.fxRate = fx;
               if (!existing.startDate || existing.startDate.includes("-01-01-01")) existing.startDate = posDate;
             } else {
               map.set(norm, {
                 ticker: norm,
                 name: p.name || known?.name || norm,
-                source: src,
+                source: displaySrc,
                 quantity: qty,
-                currentValueUSD: valUSD > 0 ? valUSD : (known?.currentValueUSD),
+                currentValueUSD: valUSD > 0 ? valUSD : (qty > 0 && currP ? qty * currP : valBRL / fx),
                 currentValueBRL: valBRL,
                 appliedAmountBRL: appBRL,
                 profitBRL: valBRL - appBRL,
@@ -325,7 +411,8 @@ const VariableIncomeMoversDashboard = () => {
                 averagePriceUSD: avgP,
                 fxRate: fx,
                 startDate: posDate,
-                sources: new Set([src]),
+                sources: new Set([invBrokerKey]),
+                displaySources: new Set([displaySrc]),
               });
             }
           });
@@ -339,7 +426,7 @@ const VariableIncomeMoversDashboard = () => {
         map.set(norm, {
           ticker: norm,
           name: known.name,
-          source: "Avenue-Dolar",
+          source: "Avenue - Dólar",
           quantity: known.quantity,
           currentValueUSD: known.currentValueUSD,
           currentValueBRL: known.currentValueBRL,
@@ -348,9 +435,10 @@ const VariableIncomeMoversDashboard = () => {
           profitPct: known.profitPct,
           currentPriceUSD: known.currentPrice,
           averagePriceUSD: known.averagePrice,
-          fxRate: DEFAULT_USD_BRL_FX,
+          fxRate: activeFx,
           startDate: "2021-01-01",
-          sources: new Set(["Avenue-Dolar"]),
+          sources: new Set(["AVENUE"]),
+          displaySources: new Set(["Avenue - Dólar"]),
         });
       } else {
         const existing = map.get(norm)!;
@@ -428,9 +516,10 @@ const VariableIncomeMoversDashboard = () => {
           profitPct: c.profitPct,
           currentPriceUSD: c.currentPriceUSD,
           averagePriceUSD: c.averagePriceUSD,
-          fxRate: DEFAULT_USD_BRL_FX,
+          fxRate: activeFx,
           startDate: c.startDate,
-          sources: new Set(c.sources),
+          sources: new Set(c.sources.map(canonicalBrokerKey)),
+          displaySources: new Set(c.sources),
         });
       }
     });
@@ -440,7 +529,7 @@ const VariableIncomeMoversDashboard = () => {
       if (item.currentValueBRL >= 10 || item.quantity > 0) {
         const profitBRL = item.currentValueBRL - item.appliedAmountBRL;
         const profitPct = item.appliedAmountBRL > 0 ? profitBRL / item.appliedAmountBRL : item.profitPct;
-        const sourcesStr = Array.from(item.sources).join(", ");
+        const sourcesStr = Array.from(item.displaySources).join(", ");
         list.push({
           ticker: item.ticker,
           name: item.name,
@@ -453,14 +542,14 @@ const VariableIncomeMoversDashboard = () => {
           profitPct,
           currentPriceUSD: item.currentPriceUSD,
           averagePriceUSD: item.averagePriceUSD,
-          fxRate: item.fxRate || DEFAULT_USD_BRL_FX,
+          fxRate: item.fxRate || activeFx,
           startDate: item.startDate || defaultAssetStartDates[item.ticker] || "2024-01-01",
         });
       }
     });
 
     return list;
-  }, [effectiveSnapshot, variablePositions]);
+  }, [effectiveSnapshot, variablePositions, liveUsdBrl, liveCryptoQuotes]);
 
   const portfolioTickers = useMemo(() => consolidatedAssets.map((a) => a.ticker), [consolidatedAssets]);
   const { data: radarResponse } = useRadarData("my_portfolio", portfolioTickers);
@@ -570,11 +659,35 @@ const VariableIncomeMoversDashboard = () => {
   }, [assetsWithPosition]);
 
   const sortedAssets = useMemo(() => {
+    const top5Tickers = new Set(
+      [...assetsWithPosition]
+        .sort((a, b) => (b.portfolioSharePct ?? 0) - (a.portfolioSharePct ?? 0))
+        .slice(0, 5)
+        .map((a) => a.ticker),
+    );
+
     let result = assetsWithPosition.filter((a) => {
       const q = searchQuery.trim().toLowerCase();
       const matchesSearch = !q || a.ticker.toLowerCase().includes(q) || a.name.toLowerCase().includes(q) || a.source.toLowerCase().includes(q);
       const matchesBroker = filterBroker === "all" || a.source.includes(filterBroker);
-      return matchesSearch && matchesBroker;
+
+      const share = a.portfolioSharePct ?? 0;
+      const matchesPosition =
+        filterPosition === "all"
+          ? true
+          : filterPosition === "top5"
+          ? top5Tickers.has(a.ticker)
+          : filterPosition === "gte5"
+          ? share >= 5
+          : filterPosition === "2to5"
+          ? share >= 2 && share < 5
+          : filterPosition === "1to2"
+          ? share >= 1 && share < 2
+          : filterPosition === "lt1"
+          ? share < 1
+          : true;
+
+      return matchesSearch && matchesBroker && matchesPosition;
     });
 
     result.sort((a, b) => {
@@ -587,7 +700,7 @@ const VariableIncomeMoversDashboard = () => {
     });
 
     return result;
-  }, [assetsWithPosition, searchQuery, filterBroker, sortBy]);
+  }, [assetsWithPosition, searchQuery, filterBroker, filterPosition, sortBy]);
 
   const summaryMetrics = useMemo(() => {
     const totalValue = totalRVValue;
@@ -798,6 +911,30 @@ const VariableIncomeMoversDashboard = () => {
           </Card>
         </div>
 
+        {variableConnections.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-border/70 bg-muted/20 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-foreground">APIs Conectadas:</span>
+              {variableConnections.map((c) => (
+                <Badge
+                  key={c.id}
+                  variant="outline"
+                  className={`text-[10px] font-mono ${
+                    c.status === "active"
+                      ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/5"
+                      : "border-amber-500/40 text-amber-400 bg-amber-500/5"
+                  }`}
+                >
+                  {canonicalDisplayBroker(c.provider)}{c.label ? ` (${c.label})` : ""}: {c.status === "active" ? "Ativa" : "Erro (ignorada na soma)"}
+                </Badge>
+              ))}
+            </div>
+            <span className="font-mono">
+              USD/BRL ao vivo: <strong className="text-foreground">R$ {liveUsdBrl.toFixed(4)}</strong>
+            </span>
+          </div>
+        )}
+
         <Card className="border-primary/20">
           <CardHeader className="pb-2 flex flex-row items-center justify-between">
             <div>
@@ -897,8 +1034,8 @@ const VariableIncomeMoversDashboard = () => {
             </Button>
           </div>
 
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <div className="relative flex-1 md:w-48">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 min-w-[140px] md:w-44">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
               <Input
                 placeholder="Buscar ticker..."
@@ -907,9 +1044,22 @@ const VariableIncomeMoversDashboard = () => {
                 className="pl-8 text-xs h-9"
               />
             </div>
+            <Select value={filterPosition} onValueChange={setFilterPosition}>
+              <SelectTrigger className="w-[165px] h-9 text-xs">
+                <SelectValue placeholder="Posição Carteira" />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all">Todas Posições (%)</SelectItem>
+                <SelectItem value="top5">Top 5 Maiores Posições</SelectItem>
+                <SelectItem value="gte5">Relevante (≥ 5%)</SelectItem>
+                <SelectItem value="2to5">Média (2% a 5%)</SelectItem>
+                <SelectItem value="1to2">Moderada (1% a 2%)</SelectItem>
+                <SelectItem value="lt1">Pequena (&lt; 1%)</SelectItem>
+              </SelectContent>
+            </Select>
             {brokerOptions.length > 0 && (
               <Select value={filterBroker} onValueChange={setFilterBroker}>
-                <SelectTrigger className="w-[130px] h-9 text-xs">
+                <SelectTrigger className="w-[140px] h-9 text-xs">
                   <SelectValue placeholder="Corretora" />
                 </SelectTrigger>
                 <SelectContent align="end">
@@ -1109,7 +1259,7 @@ const VariableIncomeMoversDashboard = () => {
                           <TableCell className="text-right font-mono font-bold text-primary whitespace-nowrap">
                             {formatBRL(asset.currentValueBRL)}
                             <div className="text-[10px] text-muted-foreground font-normal">
-                              {asset.currentValueUSD ? `${formatUSD(asset.currentValueUSD)} · FX ${asset.fxRate || 5.0740}` : `Aplicado: ${formatBRL(asset.appliedAmountBRL)}`}
+                              {asset.currentValueUSD ? `${formatUSD(asset.currentValueUSD)} · FX ${(asset.fxRate || DEFAULT_USD_BRL_FX).toFixed(4)}` : `Aplicado: ${formatBRL(asset.appliedAmountBRL)}`}
                             </div>
                           </TableCell>
                           <TableCell className="text-right font-mono whitespace-nowrap">

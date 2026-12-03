@@ -57,9 +57,11 @@ export class InvestmentNormalizationService {
       const isDynamicInstitution = isAvenue || isCoinbase || isMB || isBinance;
 
       if (isCurrentMonth && isDynamicInstitution && rule) {
-        // Active month: Avenue, Binance, Coinbase, Mercado Bitcoin dynamically calculated from live quotes & USD/BRL
-        positions = rule.getCanonicalPositions(fxRates, undefined, liveQuotes);
-        if (rule.forcedMode) mode = rule.forcedMode;
+        // Only apply canonical positions if no live connected positions were already resolved from va_positions
+        if (!isConnected || !positions || positions.length === 0) {
+          positions = rule.getCanonicalPositions(fxRates, undefined, liveQuotes);
+          if (rule.forcedMode) mode = rule.forcedMode;
+        }
       } else if (mode === "DETAILED" && !isConnected) {
         const hasValidPositions = positions && positions.length > 0 && (!rule?.isPositionValid || rule.isPositionValid(positions));
         if (!hasValidPositions && rule) {
