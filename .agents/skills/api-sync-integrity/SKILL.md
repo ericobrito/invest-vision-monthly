@@ -10,7 +10,7 @@ description: >-
 
 # API Sync & Calculation Integrity Guardrails
 
-Before editing any data-fetching, FX, sync, snapshot, or valuation code in this repository, read the architecture & findings reference at [audit-findings-and-architecture.md](./references/audit-findings-and-architecture.md).
+Before editing any data-fetching, FX, sync, snapshot, or valuation code in this repository, read the architecture & findings reference at [audit-findings-and-architecture.md](./references/audit-findings-and-architecture.md) and apply the zero-regression protocol in `../change-impact-guardrails/SKILL.md`.
 
 ## Non-Negotiable Invariants (Do Not Break)
 

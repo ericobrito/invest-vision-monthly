@@ -99,8 +99,13 @@ const InvestmentEditDialog = ({
   };
 
   const parseLocaleNumber = (raw: string): number | undefined => {
-    const cleaned = (raw ?? "").trim().replace(",", ".");
+    let cleaned = (raw ?? "").trim().replace(/\s+/g, "");
     if (!cleaned) return undefined;
+    if (cleaned.includes(",") && cleaned.includes(".")) {
+      cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      cleaned = cleaned.replace(",", ".");
+    }
     const n = Number(cleaned);
     return Number.isFinite(n) ? n : undefined;
   };

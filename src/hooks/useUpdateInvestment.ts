@@ -133,8 +133,13 @@ export function useUpdateInvestment() {
         .throwOnError();
 
       try {
-        if (typeof window !== "undefined" && window.localStorage && totals.appliedBRL != null && totals.appliedBRL > 0) {
-          window.localStorage.setItem(`invest_vision_manual_applied_${invRow.id}`, String(totals.appliedBRL));
+        if (typeof window !== "undefined" && window.localStorage) {
+          const manualKey = `invest_vision_manual_applied_${invRow.id}`;
+          if (totals.appliedBRL != null && totals.appliedBRL > 0) {
+            window.localStorage.setItem(manualKey, String(totals.appliedBRL));
+          } else {
+            window.localStorage.removeItem(manualKey);
+          }
         }
       } catch {}
 

@@ -649,6 +649,9 @@ export function useSnapshots() {
           }
 
           if (matchedConnId && posByConn.has(matchedConnId)) {
+            if (!inv.connection_id) {
+              inv.connection_id = matchedConnId;
+            }
             const rawPos = posByConn.get(matchedConnId)!;
             const mappedAssets = rawPos.map((p: any) => ({
               currentValue: Number(p.current_value) || 0,
@@ -777,7 +780,7 @@ export function useSnapshots() {
               connectionAssetsByInvestment.set(matchedConnId, mappedAssets);
             }
 
-            if (!positionsByInvestment.has(inv.id)) {
+            if (!positionsByInvestment.has(inv.id) || (rawPos && rawPos.length > 0 && (isCoinbase || isMB || isBinance))) {
               if (isCoinbase) {
                 const cbRows = rawPos.filter((rp: any) => {
                   const s = (rp.ticker || "").toUpperCase();
@@ -964,20 +967,21 @@ export function useSnapshots() {
 
                   if (!hasManualEdit) {
                     inv.applied_amount_brl = targetAppliedBRL;
+                    inv.applied = targetAppliedBRL;
+                    inv.currency = "BRL";
                     try {
                       const healKey = `binance_applied_healed_${inv.id}_${targetAppliedBRL}`;
                       const alreadyHealed = typeof window !== "undefined" && window.sessionStorage?.getItem(healKey);
                       if (!alreadyHealed && (Math.abs(rawApp - targetAppliedBRL) > 0.05 || dbCurr !== "BRL")) {
-                        if (typeof window !== "undefined" && window.sessionStorage) {
-                          window.sessionStorage.setItem(healKey, "1");
-                        }
-                        supabase
+                        const { error: healErr } = await supabase
                           .from("investments")
                           .update({ applied: targetAppliedBRL, currency: "BRL" })
-                          .eq("id", inv.id)
-                          .then(({ error: healErr }) => {
-                            if (healErr) console.warn("[useSnapshots] Could not persist healed Binance applied:", healErr);
-                          });
+                          .eq("id", inv.id);
+                        if (healErr) {
+                          console.warn("[useSnapshots] Could not persist healed Binance applied:", healErr);
+                        } else if (typeof window !== "undefined" && window.sessionStorage) {
+                          window.sessionStorage.setItem(healKey, "1");
+                        }
                       }
                     } catch {}
                   }

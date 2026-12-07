@@ -95,4 +95,38 @@ describe("PortfolioCalculationService", () => {
     expect(portfolioMetrics.investedValue).toBe(15500);
     expect(portfolioMetrics.profit).toBe(0);
   });
+
+  it("deve preservar appliedBRL da conta no modo CONNECTED sem somar swaps entre moedas", () => {
+    const metrics = portfolioCalculationService.calculateInvestmentMetrics({
+      name: "Binance",
+      mode: "CONNECTED",
+      appliedBRL: 31014.57,
+      positions: [
+        {
+          symbol: "BTC",
+          quantity: 0.08524617,
+          averagePrice: 44645.76,
+          currentPrice: 89000,
+          currency: "USD",
+          fxRate: 5.494,
+          currentValueBRL: 41682.48,
+          appliedAmountBRL: 20909.5,
+        },
+        {
+          symbol: "ETH",
+          quantity: 2.0417562,
+          averagePrice: 1971.9,
+          currentPrice: 3100,
+          currency: "USD",
+          fxRate: 5.494,
+          currentValueBRL: 34773.94,
+          appliedAmountBRL: 22119.61,
+        },
+      ],
+    });
+
+    expect(metrics.currentValue).toBeCloseTo(41682.48 + 34773.94, 2);
+    expect(metrics.investedValue).toBeCloseTo(31014.57, 2);
+    expect(metrics.profit).toBeCloseTo(41682.48 + 34773.94 - 31014.57, 2);
+  });
 });
