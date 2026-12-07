@@ -626,6 +626,8 @@ export function useSnapshots() {
         }
 
         for (const inv of (investments || [])) {
+          // Only apply live va_positions connection overrides to the active current-month snapshot
+          if (!liveInvestmentIds.has(inv.id)) continue;
           let matchedConnId = inv.connection_id;
           // If investment points to an error connection while an active connection exists for the same provider, prefer active
           if (matchedConnId && connById.has(matchedConnId)) {
@@ -908,26 +910,76 @@ export function useSnapshots() {
                   });
                   positionsByInvestment.set(inv.id, binancePositions);
 
-                  // Ensure Binance account-level appliedBRL in DB preserves the historical capital basis
-                  // rather than inflating on internal USDT -> BTC/ETH swaps or USD->BRL currency flips.
+                  // Carry forward exact previous month's appliedBRL (+ any external fiat/BRL deposits in current month)
+                  // unless the user explicitly saved a custom manual value via InvestmentEditDialog.
                   const dbCurr = (inv.currency || "BRL").toUpperCase();
                   const rawApp = inv.applied != null ? Number(inv.applied) : 0;
                   const invSnap = (snapshots || []).find((s: any) => s.id === inv.snapshot_id);
                   const invMonth = invSnap?.month || currentCalendarMonth;
+
                   const priorFallbackBinance = fallbackMonthlyData
                     .filter((s) => s.month < invMonth)
                     .sort((a, b) => b.month.localeCompare(a.month))
                     .map((s) => s.investments.find((i) => i.name.toLowerCase().includes("binance")))
                     .find(Boolean);
-                  const priorAppliedBRL = priorFallbackBinance?.appliedBRL ?? 31014.57;
+
+                  // Prefer previous DB snapshot's Binance row if present and valid in BRL
+                  let prevAppliedBRL = priorFallbackBinance?.appliedBRL ?? 31014.57;
+                  const prevDbSnaps = (snapshots || [])
+                    .filter((s: any) => s.month < invMonth)
+                    .sort((a: any, b: any) => b.month.localeCompare(a.month));
+                  for (const ps of prevDbSnaps) {
+                    const prevInvs = invBySnapshot.get(ps.id) || [];
+                    const prevBin = prevInvs.find((i: any) => (i.name || "").toLowerCase().includes("binance"));
+                    if (prevBin) {
+                      const prevAppRaw = prevBin.applied != null ? Number(prevBin.applied) : 0;
+                      const prevCurr = (prevBin.currency || "BRL").toUpperCase();
+                      if (prevBin.applied_amount_brl != null && Number(prevBin.applied_amount_brl) > 0) {
+                        prevAppliedBRL = Number(prevBin.applied_amount_brl);
+                        break;
+                      } else if (prevCurr === "BRL" && prevAppRaw > 8000) {
+                        prevAppliedBRL = prevAppRaw;
+                        break;
+                      } else if (prevCurr === "USD" && prevAppRaw > 0) {
+                        prevAppliedBRL = Math.abs(prevAppRaw - 5794.95) < 1
+                          ? (priorFallbackBinance?.appliedBRL ?? 31014.57)
+                          : Number((prevAppRaw * (fxRates["USD"] || FALLBACK_USD_BRL)).toFixed(2));
+                        break;
+                      }
+                    }
+                  }
+
                   const newExtDepositsBRL = getExternalBinanceDepositsBRLForMonth(invMonth);
-                  const isMissingOrStaleUsdAsBrl =
-                    rawApp <= 0 ||
-                    (dbCurr === "BRL" && rawApp > 0 && rawApp < 8000 && Number(inv.value) > 20000);
-                  if (isMissingOrStaleUsdAsBrl) {
-                    inv.applied_amount_brl = Number((priorAppliedBRL + newExtDepositsBRL).toFixed(2));
-                  } else if (dbCurr === "USD" && Math.abs(rawApp - 5794.95) < 1) {
-                    inv.applied_amount_brl = Number((priorAppliedBRL + newExtDepositsBRL).toFixed(2));
+                  const targetAppliedBRL = Number((prevAppliedBRL + newExtDepositsBRL).toFixed(2));
+
+                  let hasManualEdit = false;
+                  try {
+                    if (typeof window !== "undefined" && window.localStorage) {
+                      const savedManual = window.localStorage.getItem(`invest_vision_manual_applied_${inv.id}`);
+                      if (savedManual && Math.abs(Number(savedManual) - rawApp) < 0.05 && rawApp > 0) {
+                        hasManualEdit = true;
+                      }
+                    }
+                  } catch {}
+
+                  if (!hasManualEdit) {
+                    inv.applied_amount_brl = targetAppliedBRL;
+                    try {
+                      const healKey = `binance_applied_healed_${inv.id}_${targetAppliedBRL}`;
+                      const alreadyHealed = typeof window !== "undefined" && window.sessionStorage?.getItem(healKey);
+                      if (!alreadyHealed && (Math.abs(rawApp - targetAppliedBRL) > 0.05 || dbCurr !== "BRL")) {
+                        if (typeof window !== "undefined" && window.sessionStorage) {
+                          window.sessionStorage.setItem(healKey, "1");
+                        }
+                        supabase
+                          .from("investments")
+                          .update({ applied: targetAppliedBRL, currency: "BRL" })
+                          .eq("id", inv.id)
+                          .then(({ error: healErr }) => {
+                            if (healErr) console.warn("[useSnapshots] Could not persist healed Binance applied:", healErr);
+                          });
+                      }
+                    } catch {}
                   }
                 } else {
                   positionsByInvestment.set(inv.id, [

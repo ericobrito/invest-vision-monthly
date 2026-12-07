@@ -90,6 +90,9 @@ const InvestmentTable = ({ snapshot, onEditInvestment, onDetailInvestment }: Inv
     return inv.value;
   };
   const nativeAppliedOf = (inv: Investment): number | undefined => {
+    if (inv.mode === "CONNECTED" && inv.applied != null && inv.applied > 0) {
+      return inv.applied;
+    }
     if (inv.positions && inv.positions.length > 0) {
       const sum = inv.positions.reduce((s, p) => s + (Number(p.appliedAmount) || 0), 0);
       return sum > 0 ? sum : inv.applied;

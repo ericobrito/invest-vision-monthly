@@ -132,6 +132,12 @@ export function useUpdateInvestment() {
         .eq("id", invRow.id)
         .throwOnError();
 
+      try {
+        if (typeof window !== "undefined" && window.localStorage && totals.appliedBRL != null && totals.appliedBRL > 0) {
+          window.localStorage.setItem(`invest_vision_manual_applied_${invRow.id}`, String(totals.appliedBRL));
+        }
+      } catch {}
+
       // Sync positions for DETAILED mode (delete all + reinsert is simpler/safer).
       await (supabase as any)
         .from("investment_positions")
