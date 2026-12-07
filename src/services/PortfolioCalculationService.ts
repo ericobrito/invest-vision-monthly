@@ -135,6 +135,13 @@ class PortfolioCalculationService {
         currentValue += m.currentValue;
       }
 
+      // In CONNECTED mode (e.g. Binance/Coinbase/MB), preserve authoritative account-level
+      // invested capital (appliedBRL) when explicitly provided so internal swaps
+      // (USDT -> BTC/ETH) or historical FX basis are not overwritten by coin reallocations.
+      if (mode === "CONNECTED" && safe(inv.appliedBRL) > 0) {
+        investedValue = safe(inv.appliedBRL);
+      }
+
       const profit = currentValue - investedValue;
       const profitPercent = investedValue > 0 ? (profit / investedValue) * 100 : 0;
       return { investedValue, currentValue, profit, profitPercent };

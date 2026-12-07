@@ -253,6 +253,17 @@ export class ExchangeOrdersSyncService {
 
       let newTradesCount = 0;
 
+      // Deduplicate pre-API November 2026 placeholder orders once Binance API returns the real Nov 17 executions
+      const rawTradeIds = new Set(rawTrades.map((t) => t.id));
+      if (rawTradeIds.has("bin_trade_6872597348")) {
+        cryptoAccountingEngine.deleteTrade("ord_bin_btc_2026_11_16");
+        ordersConsolidatorEngine.deleteOrder("ord_bin_btc_2026_11_16");
+      }
+      if (rawTradeIds.has("bin_trade_4517119793") || rawTradeIds.has("bin_trade_4517119794")) {
+        cryptoAccountingEngine.deleteTrade("ord_bin_eth_2026_11_16");
+        ordersConsolidatorEngine.deleteOrder("ord_bin_eth_2026_11_16");
+      }
+
       // 1. Ingest into Crypto Accounting Engine (GCAP / IRPF Tax Ledger)
       const existingCryptoTrades = new Set(cryptoAccountingEngine.getTrades().map((t) => t.id));
       for (const t of rawTrades) {

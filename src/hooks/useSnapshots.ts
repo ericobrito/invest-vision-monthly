@@ -7,11 +7,74 @@ import { fetchFxRatesToBRL, getFxRate, type FxRates } from "@/lib/fx";
 import { MarketDataService } from "@/services/MarketDataService";
 import { InvestmentNormalizationService } from "@/services/InvestmentNormalizationService";
 import { findCanonicalRule } from "@/config/investmentRegistry";
+import { ordersConsolidatorEngine } from "@/features/transactionsConsolidator/ordersEngine";
 import {
   FALLBACK_USD_BRL,
   sanitizeCryptoAveragePrice,
   inferAllSymbolsFromInvestments,
 } from "@/config/marketDefaults";
+
+function getBinanceOrderWeightedAverageUSD(symbol: string, liveQty: number): number {
+  const sym = symbol.toUpperCase();
+  if (sym === "USDT" || sym === "USDC" || sym === "USD") return 1.0;
+  // Verified Binance API (2026-04..2026-12) + 2024 historical custody weighted baseline
+  const baselineAvg = sym === "BTC" ? 44645.76 : sym === "ETH" ? 1971.90 : 0;
+  const legacyPreApiAvg = sym === "BTC" ? 29882.78 : sym === "ETH" ? 2160.00 : 1.0;
+
+  try {
+    const allOrders = ordersConsolidatorEngine.getOrders();
+    const hasRealApiTrades = allOrders.some((o) => o.broker === "Binance" && o.id.startsWith("bin_trade_"));
+    if (!hasRealApiTrades || liveQty <= 0) return baselineAvg;
+
+    const binBuys = allOrders
+      .filter((o) => o.broker === "Binance" && o.orderType === "BUY" && o.ticker.toUpperCase() === sym && o.quantity > 0)
+      .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
+
+    const hasNov17ApiBtc = binBuys.some((o) => o.id === "bin_trade_6872597348");
+    const hasNov17ApiEth = binBuys.some((o) => o.id === "bin_trade_4517119793" || o.id === "bin_trade_4517119794");
+
+    let remaining = liveQty;
+    let totalCostUSD = 0;
+    for (const o of binBuys) {
+      if (o.id === "ord_bin_btc_2026_11_16" && hasNov17ApiBtc) continue;
+      if (o.id === "ord_bin_eth_2026_11_16" && hasNov17ApiEth) continue;
+      if (remaining <= 0) break;
+
+      const takeQty = Math.min(remaining, o.quantity);
+      const netCostUSD = o.netValueUSD != null
+        ? o.netValueUSD
+        : ((o.grossValueUSD ?? (o.quantity * (o.unitPriceUSD || 0))) + (o.feeUSD || 0));
+      const unitCostUSD = o.quantity > 0 ? netCostUSD / o.quantity : (o.unitPriceUSD || 0);
+      totalCostUSD += takeQty * unitCostUSD;
+      remaining -= takeQty;
+    }
+
+    if (remaining > 0.00000001) {
+      totalCostUSD += remaining * legacyPreApiAvg;
+    }
+
+    return liveQty > 0 && totalCostUSD > 0 ? Number((totalCostUSD / liveQty).toFixed(2)) : baselineAvg;
+  } catch {
+    return baselineAvg;
+  }
+}
+
+function getExternalBinanceDepositsBRLForMonth(month: string): number {
+  try {
+    const orders = ordersConsolidatorEngine.getOrders();
+    return orders
+      .filter((o) => {
+        if (o.broker !== "Binance" || o.orderType !== "BUY" || !o.dateTime?.startsWith(month)) return false;
+        const src = String(o.source || "");
+        const sym = String(o.notes || "").toUpperCase();
+        // Only count external BRL -> crypto/USDT purchases, NEVER internal USDT -> BTC/ETH swaps
+        return src === "API_BINANCE_FIAT" || sym.includes("USDTBRL") || sym.includes("BTCBRL") || sym.includes("ETHBRL");
+      })
+      .reduce((sum, o) => sum + (Number(o.netValueBRL) || Number(o.grossValueBRL) || 0), 0);
+  } catch {
+    return 0;
+  }
+}
 
 /** Current calendar month in YYYY-MM format — the ONLY month where live prices apply. */
 function getCurrentCalendarMonth(): string {
@@ -238,12 +301,19 @@ export function useSnapshots() {
                   const brlValUSD = Number((brlQty / usdRate).toFixed(2));
                   const binanceUSD = Number((usdtValUSD + btcValUSD + ethValUSD + brlValUSD).toFixed(2));
                   const binanceBRL = Number((binanceUSD * usdRate).toFixed(2));
-                  const appUSD = inv.applied != null ? Number(inv.applied) : 5794.95;
+                  const historicalAppliedBRL = Number((
+                    (inv.appliedBRL != null && inv.appliedBRL > 0 ? Number(inv.appliedBRL) : 31014.57) +
+                    getExternalBinanceDepositsBRLForMonth(targetActiveMonth || currentCalendarMonth)
+                  ).toFixed(2));
+                  const appUSD = Number((historicalAppliedBRL / usdRate).toFixed(2));
+
+                  const btcAvgUSD = getBinanceOrderWeightedAverageUSD("BTC", btcQty);
+                  const ethAvgUSD = getBinanceOrderWeightedAverageUSD("ETH", ethQty);
 
                   const mappedPositions: Position[] = [
                     { symbol: "USDT", name: "Tether USD", quantity: usdtQty, averagePrice: 1.0, currentPrice: 1.0, appliedAmount: usdtQty, currentValue: usdtValUSD, currentValueBRL: Number((usdtValUSD * usdRate).toFixed(2)), currency: "USD", fxRate: usdRate },
-                    { symbol: "BTC", name: "Bitcoin", quantity: btcQty, averagePrice: 29882.78, currentPrice: btcPrice, appliedAmount: Number((btcQty * 29882.78).toFixed(2)), currentValue: btcValUSD, currentValueBRL: Number((btcValUSD * usdRate).toFixed(2)), currency: "USD", fxRate: usdRate },
-                    { symbol: "ETH", name: "Ethereum", quantity: ethQty, averagePrice: 2160.00, currentPrice: ethPrice, appliedAmount: Number((ethQty * 2160.00).toFixed(2)), currentValue: ethValUSD, currentValueBRL: Number((ethValUSD * usdRate).toFixed(2)), currency: "USD", fxRate: usdRate },
+                    { symbol: "BTC", name: "Bitcoin", quantity: btcQty, averagePrice: btcAvgUSD, currentPrice: btcPrice, appliedAmount: Number((btcQty * btcAvgUSD).toFixed(2)), currentValue: btcValUSD, currentValueBRL: Number((btcValUSD * usdRate).toFixed(2)), currency: "USD", fxRate: usdRate },
+                    { symbol: "ETH", name: "Ethereum", quantity: ethQty, averagePrice: ethAvgUSD, currentPrice: ethPrice, appliedAmount: Number((ethQty * ethAvgUSD).toFixed(2)), currentValue: ethValUSD, currentValueBRL: Number((ethValUSD * usdRate).toFixed(2)), currency: "USD", fxRate: usdRate },
                   ];
 
                   return {
@@ -253,7 +323,7 @@ export function useSnapshots() {
                     value: binanceUSD,
                     valueBRL: binanceBRL,
                     applied: appUSD,
-                    appliedBRL: Number((appUSD * usdRate).toFixed(2)),
+                    appliedBRL: historicalAppliedBRL,
                     positions: mappedPositions,
                   };
                 }
@@ -655,7 +725,15 @@ export function useSnapshots() {
 
                   let appBrl = Number(rp.applied_amount) || 0;
                   if (!appBrl && qty > 0) {
-                    const avg = sym === "BTC" ? 29882.78 : sym === "ETH" ? 2160.00 : sym === "USDT" ? 1.0 : livePrice;
+                    const avg = sym === "BTC"
+                      ? getBinanceOrderWeightedAverageUSD("BTC", qty)
+                      : sym === "ETH"
+                      ? getBinanceOrderWeightedAverageUSD("ETH", qty)
+                      : sym === "USDT"
+                      ? 1.0
+                      : sym === "BRL"
+                      ? 1.0
+                      : livePrice;
                     if (avg > 0) appBrl = Number((qty * avg * (sym === "BRL" ? 1 : usdRate)).toFixed(2));
                   }
 
@@ -783,13 +861,33 @@ export function useSnapshots() {
                   const binancePositions: Position[] = rawPos.map((p: any) => {
                     const sym = (p.ticker || "").toUpperCase();
                     const qty = Number(p.quantity) || 0;
+                    if (sym === "BRL") {
+                      return {
+                        symbol: "BRL",
+                        name: "Real (BRL)",
+                        quantity: qty,
+                        averagePrice: 1.0,
+                        currentPrice: 1.0,
+                        appliedAmount: Number(qty.toFixed(2)),
+                        appliedAmountBRL: Number(qty.toFixed(2)),
+                        currentValue: Number(qty.toFixed(2)),
+                        currentValueBRL: Number(qty.toFixed(2)),
+                        currency: "BRL",
+                        fxRate: 1,
+                      };
+                    }
                     let livePrice = liveQuotes[sym];
                     if (sym === "USDT" || sym === "USD") livePrice = 1.0;
-                    else if (sym === "BRL") livePrice = 1 / usdRate;
                     else if (!livePrice) {
                       livePrice = sym === "BTC" ? liveBtcUsd : sym === "ETH" ? liveEthUsd : (qty > 0 ? (Number(p.current_value) / qty) / usdRate : 1);
                     }
-                    const avgPrice = sym === "BTC" ? 29882.78 : sym === "ETH" ? 2160.00 : sym === "USDT" ? 1.0 : livePrice;
+                    const avgPrice = sym === "BTC"
+                      ? getBinanceOrderWeightedAverageUSD("BTC", qty)
+                      : sym === "ETH"
+                      ? getBinanceOrderWeightedAverageUSD("ETH", qty)
+                      : sym === "USDT"
+                      ? 1.0
+                      : livePrice;
                     const valUSD = Number((qty * livePrice).toFixed(2));
                     const valBRL = Number((valUSD * usdRate).toFixed(2));
                     const appUSD = Number((qty * avgPrice).toFixed(2));
@@ -809,6 +907,28 @@ export function useSnapshots() {
                     };
                   });
                   positionsByInvestment.set(inv.id, binancePositions);
+
+                  // Ensure Binance account-level appliedBRL in DB preserves the historical capital basis
+                  // rather than inflating on internal USDT -> BTC/ETH swaps or USD->BRL currency flips.
+                  const dbCurr = (inv.currency || "BRL").toUpperCase();
+                  const rawApp = inv.applied != null ? Number(inv.applied) : 0;
+                  const invSnap = (snapshots || []).find((s: any) => s.id === inv.snapshot_id);
+                  const invMonth = invSnap?.month || currentCalendarMonth;
+                  const priorFallbackBinance = fallbackMonthlyData
+                    .filter((s) => s.month < invMonth)
+                    .sort((a, b) => b.month.localeCompare(a.month))
+                    .map((s) => s.investments.find((i) => i.name.toLowerCase().includes("binance")))
+                    .find(Boolean);
+                  const priorAppliedBRL = priorFallbackBinance?.appliedBRL ?? 31014.57;
+                  const newExtDepositsBRL = getExternalBinanceDepositsBRLForMonth(invMonth);
+                  const isMissingOrStaleUsdAsBrl =
+                    rawApp <= 0 ||
+                    (dbCurr === "BRL" && rawApp > 0 && rawApp < 8000 && Number(inv.value) > 20000);
+                  if (isMissingOrStaleUsdAsBrl) {
+                    inv.applied_amount_brl = Number((priorAppliedBRL + newExtDepositsBRL).toFixed(2));
+                  } else if (dbCurr === "USD" && Math.abs(rawApp - 5794.95) < 1) {
+                    inv.applied_amount_brl = Number((priorAppliedBRL + newExtDepositsBRL).toFixed(2));
+                  }
                 } else {
                   positionsByInvestment.set(inv.id, [
                     {
@@ -1622,7 +1742,7 @@ export async function propagateConnectionValues(connectionId: string) {
     let valueToSave = totalBrl;
     let { data: invRow } = await supabase
       .from("investments")
-      .select("id, name, region, currency, value, connection_id")
+      .select("id, name, region, currency, value, applied, connection_id")
       .eq("connection_id", connectionId)
       .eq("snapshot_id", latestSnap.id)
       .maybeSingle();
@@ -1652,7 +1772,7 @@ export async function propagateConnectionValues(connectionId: string) {
       const matchQuery = orFilters.length > 0
         ? await supabase
             .from("investments")
-            .select("id, name, region, currency, value, connection_id")
+            .select("id, name, region, currency, value, applied, connection_id")
             .eq("snapshot_id", latestSnap.id)
             .or(orFilters.join(","))
             .limit(1)
@@ -1693,16 +1813,31 @@ export async function propagateConnectionValues(connectionId: string) {
       }
     }
 
+    const fxRates = await fetchFxRatesToBRL();
+
     if (invRow) {
+      // Convert USD applied -> BRL before switching currency to "BRL" so applied capital never shrinks 5.5x
+      const prevInvCurr = (invRow.currency || "BRL").toUpperCase();
+      const existingApplied = invRow.applied != null ? Number(invRow.applied) : null;
+      const appliedToSave =
+        existingApplied != null && existingApplied > 0 && prevInvCurr !== "BRL"
+          ? Number((existingApplied * getFxRate(prevInvCurr, fxRates)).toFixed(2))
+          : existingApplied;
+
       // Update the investment in the DB by row id and ensure connection_id is set
+      const updatePayload: Record<string, any> = {
+        value: valueToSave,
+        currency: "BRL",
+        connection_id: connectionId,
+        last_price_at: new Date().toISOString(),
+      };
+      if (appliedToSave != null) {
+        updatePayload.applied = appliedToSave;
+      }
+
       const { error: invErr } = await supabase
         .from("investments")
-        .update({
-          value: valueToSave,
-          currency: "BRL",
-          connection_id: connectionId,
-          last_price_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq("id", invRow.id);
       if (invErr) throw invErr;
     }
@@ -1714,8 +1849,6 @@ export async function propagateConnectionValues(connectionId: string) {
       .eq("snapshot_id", latestSnap.id);
     if (allErr) throw allErr;
     if (!allInvs) return;
-
-    const fxRates = await fetchFxRatesToBRL();
     
     // Map each investment to its BRL-normalized value
     const invsWithBRL = allInvs.map(inv => {

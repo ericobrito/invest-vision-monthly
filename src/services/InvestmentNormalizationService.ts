@@ -94,7 +94,7 @@ export class InvestmentNormalizationService {
       let finalApplied = inv.applied != null ? Number(inv.applied) : undefined;
       let finalAppliedBRL = rawAppliedBRL ?? finalApplied;
 
-      if (isCurrentMonth && isDynamicInstitution && positions && positions.length > 0) {
+      if (isCurrentMonth && isDynamicInstitution && mode !== "CONNECTED" && positions && positions.length > 0) {
         const totals = resolveInvestmentTotals(
           {
             mode: "DETAILED",
@@ -110,15 +110,21 @@ export class InvestmentNormalizationService {
         finalValueBRL = totals.valueBRL;
         finalApplied = totals.applied;
         finalAppliedBRL = totals.appliedBRL;
-      } else if (mode === "CONNECTED" && connAssets && connAssets.length > 0) {
+      } else if (mode === "CONNECTED" && ((connAssets && connAssets.length > 0) || (positions && positions.length > 0))) {
         const dbInvCurrency = (inv.currency || "BRL").toUpperCase();
-        const dbAppliedBRL = rawAppliedBRL ?? (dbInvCurrency === "BRL" && inv.applied != null ? Number(inv.applied) : undefined);
+        const dbInvRate = dbInvCurrency === "USD" ? (fxRates["USD"] || FALLBACK_USD_BRL) : 1;
+        const dbAppliedBRL = rawAppliedBRL ?? (
+          inv.applied != null && Number(inv.applied) > 0
+            ? (dbInvCurrency === "USD" ? Number((Number(inv.applied) * dbInvRate).toFixed(2)) : Number(inv.applied))
+            : undefined
+        );
         const totals = resolveInvestmentTotals(
           {
             mode: "CONNECTED",
             value: rawNum,
             applied: inv.applied != null ? Number(inv.applied) : undefined,
             appliedBRL: dbAppliedBRL,
+            positions,
             currency: invCurrency,
           },
           connAssets,

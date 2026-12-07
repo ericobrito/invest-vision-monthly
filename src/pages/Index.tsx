@@ -21,6 +21,7 @@ import LanguageToggle from "@/components/LanguageToggle";
 import ThemeToggle from "@/components/ThemeToggle";
 import { BarChart3, Plus, Pencil, Trash2, Target, Landmark, Lightbulb, Coins, Menu, ShieldCheck, PiggyBank, Trophy, Flame, Calculator, ChevronDown, FileSpreadsheet, Download, Upload, Zap, Bot, UserCheck } from "lucide-react";
 import { MarketSyncBadge } from "@/components/MarketSyncBadge";
+import { ExchangeOrdersSyncService } from "@/services/ExchangeOrdersSyncService";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetClose } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -65,6 +66,7 @@ const Index = () => {
       sessionStorage.setItem("last_exchange_auto_sync", String(now));
       supabase.functions
         .invoke("variable-assets", { body: { action: "sync_all" } })
+        .then(() => ExchangeOrdersSyncService.syncAllTrades({ silent: true }))
         .then(() => {
           queryClient.invalidateQueries({ queryKey: ["snapshots"] });
         })

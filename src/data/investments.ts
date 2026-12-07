@@ -215,6 +215,13 @@ export function resolveInvestmentTotals(
         currentValueBRL: cvBRL,
       });
     }
+    if (mode === 'CONNECTED' && inv.appliedBRL != null && Number(inv.appliedBRL) > 0) {
+      const explicitBRL = Number(inv.appliedBRL);
+      const isInvForeign = inv.currency && inv.currency.toUpperCase() !== "BRL";
+      const invRate = isInvForeign ? rateFor(inv.currency, fxRates) : 1;
+      const explicitNative = isInvForeign && invRate > 0 ? Number((explicitBRL / invRate).toFixed(2)) : explicitBRL;
+      return { value: valueNative, applied: explicitNative, valueBRL, appliedBRL: explicitBRL };
+    }
     return { value: valueNative, applied: appliedNative, valueBRL, appliedBRL };
   }
 

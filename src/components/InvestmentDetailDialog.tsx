@@ -62,7 +62,9 @@ const InvestmentDetailDialog = ({ open, onOpenChange, investment }: Props) => {
       currentValueBRL: p.currentValueBRL,
       appliedAmountBRL: p.appliedAmountBRL,
     })),
-    appliedBRL: effectivePositions.length > 0 ? undefined : (investment.appliedBRL ?? investment.applied),
+    appliedBRL: mode === "CONNECTED"
+      ? (investment.appliedBRL ?? investment.applied)
+      : (effectivePositions.length > 0 ? undefined : (investment.appliedBRL ?? investment.applied)),
     currentValueBRL: investment.valueBRL ?? investment.value,
   });
   const invested = invMetrics.investedValue > 0 ? invMetrics.investedValue : undefined;
