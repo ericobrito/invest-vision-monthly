@@ -110,4 +110,19 @@ describe("MarketDataService", () => {
       })
     );
   });
+
+  it("should look up ABTC11 using its B3 Yahoo Finance symbol", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("Network error"));
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: { result: { price: 88.3, symbol: "ABTC11.SA", currency: "BRL", provider: "yahoo" } },
+      error: null,
+    } as any);
+
+    const quotes = await MarketDataService.getMultipleQuotes(["ABTC11"]);
+
+    expect(quotes).toEqual({ ABTC11: 88.3 });
+    expect(supabase.functions.invoke).toHaveBeenCalledWith("asset-quote", {
+      body: { action: "quote", symbol: "ABTC11.SA", provider: "yahoo", type: "stock" },
+    });
+  });
 });

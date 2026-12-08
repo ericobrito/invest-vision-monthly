@@ -1,5 +1,5 @@
-# Correção da conexão
+# Correção da cotação de ABTC11
 
-- [x] Corrigir titular ausente no cadastro e mensagens de erro.
-- [x] Corrigir erros pendentes que impedem o aplicativo de carregar.
-- [x] Testar, implantar e verificar a conexão.
+- [x] Normalizar tickers B3 para o sufixo `.SA` nas consultas.
+- [x] Atualizar e implantar a função de cotação.
+- [x] Testar a consulta e confirmar o preço em reais.

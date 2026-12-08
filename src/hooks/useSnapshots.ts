@@ -966,7 +966,8 @@ export function useSnapshots() {
                   } catch {}
 
                   if (!hasManualEdit) {
-                    inv.applied_amount_brl = targetAppliedBRL;
+                    // This is a transient BRL-normalized field, not a column on investments.
+                    Object.assign(inv, { applied_amount_brl: targetAppliedBRL });
                     inv.applied = targetAppliedBRL;
                     inv.currency = "BRL";
                     try {

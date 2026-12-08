@@ -94,7 +94,11 @@ async function fetchCoingecko(symbol: string, preferUsd = false): Promise<QuoteR
 
 async function fetchYahoo(symbol: string): Promise<QuoteResult | null> {
   try {
-    const yahooSymbol = symbol.replace('.', '-');
+    const cleanSymbol = symbol.trim().toUpperCase();
+    const b3Ticker = cleanSymbol.replace(/(?:\.SA|-SA)$/, '');
+    const yahooSymbol = /^[A-Z]{4}\d{1,2}$/.test(b3Ticker)
+      ? `${b3Ticker}.SA`
+      : cleanSymbol.endsWith('.SA') ? cleanSymbol : symbol.replace('.', '-');
     const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1d`, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
     });

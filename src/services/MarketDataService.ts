@@ -29,7 +29,11 @@ export class MarketDataService {
     if (cryptos.includes(sym)) {
       return `${sym}-USD`;
     }
-    return symbol.replace('.', '-');
+    const b3Ticker = sym.replace(/(?:\.SA|-SA)$/, "");
+    if (/^[A-Z]{4}\d{1,2}$/.test(b3Ticker)) {
+      return `${b3Ticker}.SA`;
+    }
+    return symbol.replace(/\.(?!SA$)/i, "-");
   }
 
   /**
