@@ -57,8 +57,9 @@ export class InvestmentNormalizationService {
       const isDynamicInstitution = isAvenue || isCoinbase || isMB || isBinance;
 
       if (isCurrentMonth && isDynamicInstitution && rule) {
-        // Only apply canonical positions if no live connected positions were already resolved from va_positions
-        if (!isConnected || !positions || positions.length === 0) {
+        // Only apply canonical positions if no live connected or user-saved positions exist
+        // and the user has not explicitly set this investment to CONSOLIDATED mode.
+        if (!isConnected && inv.mode !== "CONSOLIDATED" && (!positions || positions.length === 0)) {
           positions = rule.getCanonicalPositions(fxRates, undefined, liveQuotes);
           if (rule.forcedMode) mode = rule.forcedMode;
         }

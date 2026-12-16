@@ -88,4 +88,81 @@ describe("InvestmentNormalizationService", () => {
     expect(binance?.appliedBRL).toBeCloseTo(31014.57, 2);
     expect(binance?.valueBRL).toBeCloseTo(41682.48 + 34773.94, 2);
   });
+
+  it("preserves user-edited Avenue positions in active month instead of resetting to canonical baseline", () => {
+    const rawSnapshot = { id: "snap-dec", month: "2026-12", label: "Dez 2026", total: 100000 };
+    const rawInvestments = [
+      {
+        id: "inv-avenue",
+        name: "Avenue - Dólar",
+        value: 50000,
+        applied: 40000,
+        mode: "DETAILED",
+        currency: "BRL",
+      },
+    ];
+    const positionsByInvestment = new Map([
+      [
+        "inv-avenue",
+        [
+          {
+            symbol: "TSLA",
+            name: "Tesla Inc",
+            quantity: 20,
+            averagePrice: 300,
+            currentPrice: 400,
+            appliedAmount: 6000,
+            currentValue: 8000,
+            currentValueBRL: 44000,
+            appliedAmountBRL: 33000,
+            currency: "USD",
+            fxRate: 5.5,
+          },
+        ],
+      ],
+    ]);
+
+    const snapshot = InvestmentNormalizationService.normalizeSnapshot(
+      rawSnapshot,
+      rawInvestments,
+      positionsByInvestment,
+      { USD: 5.5 },
+      true
+    );
+
+    const avenue = snapshot.investments.find((i) => i.name === "Avenue - Dólar");
+    expect(avenue?.mode).toBe("DETAILED");
+    expect(avenue?.positions).toHaveLength(1);
+    expect(avenue?.positions?.[0]?.quantity).toBe(20);
+    expect(avenue?.valueBRL).toBeCloseTo(44000, 2);
+    expect(avenue?.appliedBRL).toBeCloseTo(33000, 2);
+  });
+
+  it("preserves Avenue CONSOLIDATED manual values when user switches mode from DETAILED to CONSOLIDATED", () => {
+    const rawSnapshot = { id: "snap-dec", month: "2026-12", label: "Dez 2026", total: 100000 };
+    const rawInvestments = [
+      {
+        id: "inv-avenue",
+        name: "Avenue - Dólar",
+        value: 70000,
+        applied: 50000,
+        mode: "CONSOLIDATED",
+        currency: "BRL",
+      },
+    ];
+
+    const snapshot = InvestmentNormalizationService.normalizeSnapshot(
+      rawSnapshot,
+      rawInvestments,
+      new Map(),
+      { USD: 5.5 },
+      true
+    );
+
+    const avenue = snapshot.investments.find((i) => i.name === "Avenue - Dólar");
+    expect(avenue?.mode).toBe("CONSOLIDATED");
+    expect(avenue?.positions).toBeUndefined();
+    expect(avenue?.valueBRL).toBeCloseTo(70000, 2);
+    expect(avenue?.appliedBRL).toBeCloseTo(50000, 2);
+  });
 });

@@ -129,7 +129,10 @@ const InvestmentEditDialog = ({
       const now = new Date();
       const years = (now.getTime() - startDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
       if (years > 0) {
-        annualReturn = Number(((Math.pow(v / a, 1 / years) - 1) * 100).toFixed(2));
+        const calc = Number(((Math.pow(v / a, 1 / years) - 1) * 100).toFixed(2));
+        if (Number.isFinite(calc)) {
+          annualReturn = calc;
+        }
       }
     }
     return { value: v, applied: a, totalReturn, annualReturn };

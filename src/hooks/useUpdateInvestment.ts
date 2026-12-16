@@ -49,27 +49,39 @@ export function useUpdateInvestment() {
 
       // Pre-compute BRL values on each position so DB is the audit source of truth.
       const nowIso = new Date().toISOString();
-      const positionsWithBRL = (updated.positions ?? []).map((p) => {
-        const rate = getFxRate(p.currency, fxRates);
-        const rawValue = Number(p.currentValue) || 0;
-        const currentValueBRL = rawValue * rate;
-        console.log({
-          symbol: p.symbol,
-          quantity: p.quantity,
-          currentPrice: p.currentPrice,
-          currency: p.currency,
-          rawValueUSD: rawValue,
-          usdBrlRate: rate,
-          currentValueBRL,
+      const safeNum = (v: unknown): number => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      };
+      const positionsWithBRL = (updated.positions ?? [])
+        .filter((p) => (p.symbol || "").trim().length > 0)
+        .map((p) => {
+          const rate = getFxRate(p.currency, fxRates);
+          const rawValue = safeNum(p.currentValue);
+          const currentValueBRL = rawValue * rate;
+          console.log({
+            symbol: p.symbol,
+            quantity: p.quantity,
+            currentPrice: p.currentPrice,
+            currency: p.currency,
+            rawValueUSD: rawValue,
+            usdBrlRate: rate,
+            currentValueBRL,
+          });
+          return {
+            ...p,
+            symbol: p.symbol.trim().toUpperCase(),
+            quantity: safeNum(p.quantity),
+            averagePrice: safeNum(p.averagePrice),
+            currentPrice: safeNum(p.currentPrice),
+            appliedAmount: safeNum(p.appliedAmount),
+            currentValue: rawValue,
+            fxRate: rate,
+            fxRateAt: nowIso,
+            currentValueBRL,
+            appliedAmountBRL: safeNum(p.appliedAmount) * rate,
+          };
         });
-        return {
-          ...p,
-          fxRate: rate,
-          fxRateAt: nowIso,
-          currentValueBRL,
-          appliedAmountBRL: (Number(p.appliedAmount) || 0) * rate,
-        };
-      });
 
       let connectionAssets: any[] | undefined = undefined;
       if (mode === "CONNECTED" && updated.connectionId) {
@@ -147,7 +159,8 @@ export function useUpdateInvestment() {
       await (supabase as any)
         .from("investment_positions")
         .delete()
-        .eq("investment_id", invRow.id);
+        .eq("investment_id", invRow.id)
+        .throwOnError();
 
       if (mode === "DETAILED" && positionsWithBRL.length > 0) {
         await (supabase as any)
@@ -156,7 +169,7 @@ export function useUpdateInvestment() {
             positionsWithBRL.map((p, i) => ({
               investment_id: invRow.id,
               symbol: p.symbol,
-              name: p.name ?? null,
+              name: p.name || null,
               quantity: p.quantity,
               average_price: p.averagePrice,
               current_price: p.currentPrice,
@@ -167,10 +180,10 @@ export function useUpdateInvestment() {
               applied_amount_brl: p.appliedAmountBRL,
               fx_rate: p.fxRate,
               fx_rate_at: p.fxRateAt,
-              provider: p.provider ?? null,
+              provider: p.provider || null,
               sort_order: i,
-              last_price_at: p.lastPriceAt ?? null,
-              purchase_date: p.purchaseDate ?? null,
+              last_price_at: p.lastPriceAt || null,
+              purchase_date: p.purchaseDate ? String(p.purchaseDate).substring(0, 10) : null,
             }))
           )
           .throwOnError();

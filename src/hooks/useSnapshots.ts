@@ -1538,9 +1538,9 @@ export function useSaveSnapshot() {
                     applied_amount_brl: pos.appliedAmountBRL ?? null,
                     fx_rate: pos.fxRate ?? null,
                     fx_rate_at: pos.fxRateAt ?? null,
-                    provider: pos.provider ?? null,
-                    last_price_at: pos.lastPriceAt ?? null,
-                    purchase_date: pos.purchaseDate ?? null,
+                    provider: pos.provider || null,
+                    last_price_at: pos.lastPriceAt || null,
+                    purchase_date: pos.purchaseDate ? String(pos.purchaseDate).substring(0, 10) : null,
                   });
                 }
               }
@@ -1626,9 +1626,9 @@ export function useSaveSnapshot() {
                     applied_amount_brl: pos.appliedAmountBRL ?? null,
                     fx_rate: pos.fxRate ?? null,
                     fx_rate_at: pos.fxRateAt ?? null,
-                    provider: pos.provider ?? null,
-                    last_price_at: pos.lastPriceAt ?? null,
-                    purchase_date: pos.purchaseDate ?? null,
+                    provider: pos.provider || null,
+                    last_price_at: pos.lastPriceAt || null,
+                    purchase_date: pos.purchaseDate ? String(pos.purchaseDate).substring(0, 10) : null,
                   });
                 }
               }
