@@ -5,6 +5,7 @@ import { useSnapshots } from "@/hooks/useSnapshots";
 import { useVariableAssets } from "@/features/variableAssets/useVariableAssets";
 import { useFxRates } from "@/lib/fx";
 import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
+import { sumPortfolioAthProjection } from "@/lib/radarProjection";
 import RadarTable from "@/components/radar/RadarTable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -428,6 +429,9 @@ const RadarAssimetria = () => {
     ? showAll ? response.allData : response.data
     : [];
 
+  const athProjection = sumPortfolioAthProjection(response?.allData ?? []);
+  const projectionAvailable = !isLoading && !isFetching && !error && !response?.error && athProjection.count > 0;
+
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border sticky top-0 z-50 bg-background/80 backdrop-blur-md">
@@ -480,7 +484,7 @@ const RadarAssimetria = () => {
         <Card className="border-primary/30">
           <CardContent className="p-4">
             {activeTab === "my_portfolio" ? (
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-center">
                 <div>
                   <p className="text-xs text-muted-foreground">Valor Global Renda Variável</p>
                   <p className="text-lg font-bold text-primary">
@@ -507,6 +511,20 @@ const RadarAssimetria = () => {
                   <p className="text-lg font-bold text-foreground">
                     {response ? `${(response.sp500Return12m * 100).toFixed(2)}%` : "—"}
                   </p>
+                </div>
+                <div data-testid="portfolio-ath-projection">
+                  <p className="text-xs text-muted-foreground">Projeção no Topo Histórico (BRL)</p>
+                  <p className="text-lg font-bold text-primary">
+                    {isLoading || isFetching ? "Calculando..." : projectionAvailable
+                      ? athProjection.totalBRL.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+                      : "—"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {projectionAvailable
+                      ? `Soma de ${athProjection.count} de ${userPortfolioTickers.length} ativos · câmbio mantido`
+                      : "Aguardando cotações válidas"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">Valor atual × (topo histórico ÷ preço atual)</p>
                 </div>
               </div>
             ) : (
