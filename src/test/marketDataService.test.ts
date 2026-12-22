@@ -125,4 +125,22 @@ describe("MarketDataService", () => {
       body: { action: "quote", symbol: "ABTC11.SA", provider: "yahoo", type: "stock" },
     });
   });
+
+  it("uses ABTC11 highest known close even when Yahoo returns a higher intraday high", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ chart: { result: [{
+      meta: { regularMarketPrice: 87.41, fiftyTwoWeekHigh: 136.79, currency: "BRL" },
+      indicators: { quote: [{ high: [136.79] }] },
+    }] } }) } as Response);
+    const quotes = await MarketDataService.getPeakQuotes(["ABTC11.SA"]);
+    expect(quotes["ABTC11.SA"]).toEqual({ currentPrice: 87.41, peakPrice: 130.18, currency: "BRL" });
+  });
+
+  it("keeps ABTC11 highest close when the quote comes from the fallback", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false } as Response);
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: { result: { price: 87.41, currency: "BRL" } }, error: null,
+    } as any);
+    const quotes = await MarketDataService.getPeakQuotes(["ABTC11"]);
+    expect(quotes.ABTC11.peakPrice).toBe(130.18);
+  });
 });

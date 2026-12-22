@@ -1,5 +1,5 @@
-# Correção da cotação de ABTC11
+# Ajustes da projeção da carteira
 
-- [x] Normalizar tickers B3 para o sufixo `.SA` nas consultas.
-- [x] Atualizar e implantar a função de cotação.
-- [x] Testar a consulta e confirmar o preço em reais.
+- [ ] Usar cotações atuais sem máximos de aportes ou preços antigos.
+- [ ] Aplicar R$ 130,18 ao ABTC11 e não projetar Cripto - Pedro.
+- [ ] Conferir testes e a exibição na prévia.

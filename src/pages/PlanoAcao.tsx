@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSnapshots } from "@/hooks/useSnapshots";
 import type { Investment, MonthlySnapshot } from "@/data/investments";
@@ -7,9 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Flame, Sparkles, Zap, ArrowLeft, Lightbulb, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { calculateVariablePeakProjection, calculateActivePortfolioCAGR } from "@/utils/portfolioProjections";
+import { calculateActivePortfolioCAGR } from "@/utils/portfolioProjections";
 import { portfolioCalculationService } from "@/services/PortfolioCalculationService";
-import { MarketDataService } from "@/services/MarketDataService";
+import { usePeakProjection } from "@/hooks/usePeakProjection";
 
 
 const CDI_BENCHMARK = 12;
@@ -238,42 +238,17 @@ function generateScenario(
 const PlanoAcao = () => {
   const { data: monthlyData = [], isLoading } = useSnapshots();
   const [activeScenario, setActiveScenario] = useState("balanced");
-  const [apiPeaks, setApiPeaks] = useState<Record<string, { currentPrice: number; peakPrice: number; currency: string }>>({});
+  const { projection: peakProjection, isLoading: peaksLoading } = usePeakProjection(monthlyData);
 
   const snapshot = useMemo(() => {
     if (monthlyData.length === 0) return null;
     return monthlyData[monthlyData.length - 1];
   }, [monthlyData]);
 
-  useEffect(() => {
-    if (!snapshot) return;
-    const symbols: string[] = [];
-    snapshot.investments.forEach((inv) => {
-      (inv.positions ?? []).forEach((p) => {
-        if (p.symbol) symbols.push(p.symbol);
-      });
-      if (inv.incomeType === "variable" || (inv.name && (inv.name.toLowerCase().includes("bitcoin") || inv.name.toLowerCase().includes("btc")))) {
-        symbols.push(inv.name);
-      }
-    });
-
-    if (symbols.length > 0) {
-      MarketDataService.getPeakQuotes(symbols).then((quotes) => {
-        if (quotes && Object.keys(quotes).length > 0) {
-          setApiPeaks(quotes);
-        }
-      });
-    }
-  }, [snapshot]);
-
   const classifiedAssets = useMemo(() => {
     if (!snapshot) return [];
     return classifyAssets(snapshot.investments, snapshot.total);
   }, [snapshot]);
-
-  const peakProjection = useMemo(() => {
-    return calculateVariablePeakProjection(monthlyData, apiPeaks);
-  }, [monthlyData, apiPeaks]);
 
   const portfolioMetrics = useMemo(() => {
     if (!snapshot) return { investedValue: 0, currentValue: 0, profit: 0, profitPercent: 0 };
@@ -484,7 +459,7 @@ const PlanoAcao = () => {
                   </div>
                   <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-center">
                     <p className="text-xs text-cyan-300 mb-1">Patrimônio Projetado no Topo</p>
-                    <p className="text-xl font-extrabold text-cyan-400 font-mono">{fmt(peakProjection.projectedTotalAtPeak)}</p>
+                    <p className="text-xl font-extrabold text-cyan-400 font-mono">{peaksLoading ? "Consultando cotações..." : fmt(peakProjection.projectedTotalAtPeak)}</p>
                   </div>
                   <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-center">
                     <p className="text-xs text-emerald-300 mb-1">Potencial de Valorização</p>
@@ -495,7 +470,8 @@ const PlanoAcao = () => {
                 </div>
 
                 {/* Detalhes dos Ativos de RV no Topo */}
-                {peakProjection.assetDetails.length > 0 && (
+                <p className="text-xs text-muted-foreground">ABTC11: maior fechamento R$ 130,18 · Cripto - Pedro sem projeção</p>
+                {!peaksLoading && peakProjection.assetDetails.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-border/50">
                     <p className="text-xs font-semibold text-foreground">Ativos Considerados na Projeção de Topo:</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -515,7 +491,7 @@ const PlanoAcao = () => {
                               +{fmt(asset.gap)}
                             </span>
                           ) : (
-                            <span className="text-muted-foreground font-mono">No Topo</span>
+                            <span className="text-muted-foreground font-mono">{asset.quoteAvailable ? "No Topo" : "Sem cotação válida"}</span>
                           )}
                         </div>
                       ))}

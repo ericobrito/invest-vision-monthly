@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { usePeakProjection } from "@/hooks/usePeakProjection";
 import { useSnapshots, useSaveSnapshot, useDeleteSnapshot } from "@/hooks/useSnapshots";
 import { useUpdateInvestment } from "@/hooks/useUpdateInvestment";
 import type { SnapshotFormData } from "@/hooks/useSnapshots";
@@ -27,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Link } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
-import { calculateVariablePeakProjection, calculateActivePortfolioCAGR } from "@/utils/portfolioProjections";
+import { calculateActivePortfolioCAGR } from "@/utils/portfolioProjections";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,6 +43,7 @@ import {
 const Index = () => {
   const { t } = useTranslation();
   const { data: monthlyData = [], isLoading } = useSnapshots();
+  const { projection: peakProjection, isLoading: peaksLoading } = usePeakProjection(monthlyData);
   const saveSnapshot = useSaveSnapshot();
   const deleteSnapshot = useDeleteSnapshot();
   const updateInvestment = useUpdateInvestment();
@@ -486,7 +488,6 @@ const Index = () => {
                   const isAtPeak = diffFromMax >= 0;
 
                   // Variable Income Peak Projection (Simultaneous Peak for all Variable Assets & Positions: BTC, TSLA, META, GOOGL, etc.)
-                  const peakProjection = calculateVariablePeakProjection(monthlyData);
                   const projectedTotalAtPeak = peakProjection.projectedTotalAtPeak;
                   const totalVariablePeakGap = peakProjection.totalVariablePeakGap;
                   const projectedGainPct = peakProjection.projectedGainPct;
@@ -528,15 +529,15 @@ const Index = () => {
                             <p className="text-[11px] text-emerald-400 font-medium mt-1">Máxima Histórica Atingida</p>
                           )}
                         </div>
-                        <div className="gradient-card rounded-2xl border border-border/70 p-5 text-center flex flex-col justify-between">
+                        <div data-testid="home-peak-projection" className="gradient-card rounded-2xl border border-border/70 p-5 text-center flex flex-col justify-between">
                           <div>
                             <p className="text-xs font-medium text-muted-foreground mb-1">
                               {t("index.variablePeakProjection")}
                             </p>
                             <p className="text-2xl font-extrabold font-mono text-emerald-400">
-                              {projectedTotalAtPeak.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                              {peaksLoading ? "Consultando cotações..." : projectedTotalAtPeak.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
                             </p>
-                            {totalVariablePeakGap > 0 ? (
+                            {!peaksLoading && (totalVariablePeakGap > 0 ? (
                               <p className="text-[11px] text-emerald-400 font-medium mt-1">
                                 {t("index.variablePeakGain", { 
                                   gain: totalVariablePeakGap.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }), 
@@ -545,11 +546,15 @@ const Index = () => {
                               </p>
                             ) : (
                               <p className="text-[11px] text-emerald-400 font-medium mt-1">
-                                Renda variável em topo histórico
+                                Sem ganho projetado com as cotações disponíveis
                               </p>
-                            )}
+                            ))}
                           </div>
-                          {projectedAnnualReturn != null && (
+                          <p className="text-[11px] text-muted-foreground mt-2">ABTC11: maior fechamento R$ 130,18 · Cripto - Pedro sem projeção</p>
+                          {!peaksLoading && peakProjection.assetDetails.some(asset => !asset.quoteAvailable) && (
+                            <p className="text-[11px] text-muted-foreground mt-1">Parcial: ativos sem cotação válida mantidos no valor atual.</p>
+                          )}
+                          {!peaksLoading && projectedAnnualReturn != null && (
                             <p className="text-[11px] text-muted-foreground mt-3 pt-2 border-t border-border/40">
                               Ret. Anual Projetada: <strong className="text-emerald-400 font-mono">{projectedAnnualReturn.toFixed(2)}% a.a.</strong>
                             </p>

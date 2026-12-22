@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { FALLBACK_USD_BRL } from "@/config/marketDefaults";
 import { CurrencyService } from "@/lib/fx";
+import { ABTC11_HIGHEST_CLOSE } from "@/utils/portfolioProjections";
 
 const CRYPTO_SYMBOLS = new Set([
   "BTC", "ETH", "SOL", "BNB", "ADA", "XRP", "DOGE", "LINK",
@@ -452,7 +453,9 @@ export class MarketDataService {
                 for (const h of highs) {
                   if (h && h > maxChartHigh) maxChartHigh = h;
                 }
-                const peakPrice = Math.max(currentPrice, fiftyTwoWeekHigh, maxChartHigh, knownAth);
+                const peakPrice = yahooSymbol === "ABTC11.SA"
+                  ? ABTC11_HIGHEST_CLOSE
+                  : Math.max(currentPrice, fiftyTwoWeekHigh, maxChartHigh, knownAth);
                 quotes[upperSym] = {
                   currentPrice,
                   peakPrice,
@@ -475,7 +478,7 @@ export class MarketDataService {
           if (!error && Number.isFinite(p) && p > 0) {
             quotes[upperSym] = {
               currentPrice: p,
-              peakPrice: Math.max(p, knownAth),
+              peakPrice: yahooSymbol === "ABTC11.SA" ? ABTC11_HIGHEST_CLOSE : Math.max(p, knownAth),
               currency: data?.result?.currency || "USD",
             };
           }
